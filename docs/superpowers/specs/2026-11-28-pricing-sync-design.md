@@ -88,9 +88,9 @@ credentials, panel links, item filters, slot limits, or offline clients.
 - Add a **Sync pricing** button beside Pause/Resume/Refresh.
 - Disable it when fewer than two owned online clients have 1-hour profit data
   or when no eligible source exists.
-- On click, show a confirmation with the selected source and target count.
-- Submit one request to the batch endpoint and render a compact result list:
-  applied, failed with reason, unsupported, and offline skipped.
+- On click, immediately submit one request to the batch endpoint and render the
+  selected source, target count, and per-target applied/failed/unsupported/offline
+  states. There is no confirmation dialog.
 - Preserve existing controls and layouts; no new page or wizard.
 
 ## Security and safety

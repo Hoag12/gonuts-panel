@@ -371,14 +371,16 @@ function pricingSource(installs) {
 ```
 
 In `renderHive`, disable the button unless the selected source supports
-`pricing_sync` and at least one other owned online client exists. Wire:
+`pricing_sync` and at least one other owned online client exists. Wire the
+button to `syncPricing()` and submit immediately on one click, without a
+confirmation dialog:
 
 ```javascript
 $('hiveSyncPricing').onclick = syncPricing;
 ```
 
-Implement `syncPricing()` to confirm the source and target count, POST to the
-batch endpoint, clear the button while running, and render each returned target
+Implement `syncPricing()` to POST to the batch endpoint immediately, disable the
+button while running, and render the selected source plus each returned target
 with `applied`, `failed`, `unsupported`, or `offline` status. Show applied
 counts and sanitized reasons using `textContent`, never HTML interpolation.
 Refresh dashboard state after completion.

@@ -103,8 +103,8 @@ CSRF=$(curl -s -b /tmp/jar "$BASE/dashboard" | grep -o 'name="gonuts-csrf" conte
 CODE=$(curl -s -b /tmp/jar -X POST -H "X-Gonuts-Csrf: $CSRF" -H "Origin: $BASE" "$BASE/dashboard/api/pair/code" | jq -r .code)
 curl -s -b /tmp/jar -X POST -H "Content-Type: application/json" \
   -H "X-Gonuts-Csrf: $CSRF" -H "Origin: $BASE" -H "Referer: $BASE/dashboard" \
-  -d "{\"build\":\"0.1.2-swarm+26.2\",\"name\":\"Thaohg\",\"hive\":\"\",\"protocols\":[1],
-       \"capabilities\":[\"pause\",\"resume\",\"snapshot\",\"panel\",\"swarm_enable\",\"swarm_disable\",
+  -d "{\"build\":\"0.1.3-swarm+26.2\",\"name\":\"Thaohg\",\"hive\":\"\",\"protocols\":[1],
+       \"capabilities\":[\"pause\",\"resume\",\"snapshot\",\"panel\",\"pricing_sync\",\"swarm_enable\",\"swarm_disable\",
                           \"swarm_rank\",\"swarm_staff\",\"read_savings\",\"data_use\",
                           \"settings_analysis\",\"diagnostic_history\"],
        \"code\":\"$CODE\"}" \
@@ -131,6 +131,10 @@ curl -s -b /tmp/jar -X DELETE -H "X-Gonuts-Csrf: $CSRF" -H "Origin: $BASE" \
 - **Commands** — `pause`, `resume`, `snapshot` are capability-gated; a rejected resume
   usually means the client has not joined the server yet (it answers `rejected` and the
   reason lands in `lastCommand`).
+- **Sync pricing** — in Hive view, one click copies pricing rules and manual prices from
+  the online account with the highest 1-hour profit to every other online account you
+  own. Offline clients and older mods without `pricing_sync` are skipped and shown in the
+  result list. Item filters, slot limits, credentials, and panel/hive identity are not copied.
 - **Rename / delete** — `/dashboard/api/installations/<id>/rename` and `DELETE`, both
   needing the CSRF header and a matching `Origin`.
 
