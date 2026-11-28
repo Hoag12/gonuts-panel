@@ -78,6 +78,8 @@ type Server struct {
 	PanelCache     *panelCache
 	// Swarm stores public market observations shared by linked hives.
 	Swarm *swarm.Hub
+	// PricingSync owns in-memory one-minute scan operations.
+	PricingSync *pricingSyncManager
 	// prefetching tracks installations whose panel page is being fetched in
 	// the background, so repeated dashboard polls do not start duplicate
 	// relays.
@@ -106,6 +108,7 @@ func New(cfg config.Config, st *store.Store, hub Relay, d *auth.Discord) *Server
 		Swarm:          swarm.NewWithSecret(cfg.SwarmSecret),
 		prefetching:    map[int64]bool{},
 	}
+	s.PricingSync = newPricingSyncManager(s, defaultPricingScanConfig())
 	if notifier, ok := hub.(interface{ SetOnConnect(func(int64)) }); ok {
 		notifier.SetOnConnect(s.prefetchPanel)
 	}
@@ -176,6 +179,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /dashboard/api/pair/code", s.apiPairCode)
 	mux.HandleFunc("POST /dashboard/api/installations/{id}/command", s.apiCommand)
 	mux.HandleFunc("POST /dashboard/api/sync/pricing", s.apiPricingSync)
+	mux.HandleFunc("GET /dashboard/api/sync/pricing/{id}", s.apiPricingSyncStatus)
 	mux.HandleFunc("POST /dashboard/api/installations/{id}/rename", s.apiRename)
 	mux.HandleFunc("DELETE /dashboard/api/installations/{id}", s.apiUnlink)
 	mux.HandleFunc("GET /dashboard/events", s.sse)

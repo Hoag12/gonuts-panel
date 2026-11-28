@@ -16,13 +16,13 @@ type pricingScanTrack struct {
 }
 
 type pricingScanWinner struct {
-	ID             int64
-	StartProfit    int64
-	EndProfit      int64
-	Delta          int64
-	Samples        int
-	NonNegative    int
-	LargestGainPct float64
+	ID             int64   `json:"-"`
+	StartProfit    int64   `json:"startProfit"`
+	EndProfit      int64   `json:"endProfit"`
+	Delta          int64   `json:"delta"`
+	Samples        int     `json:"samples"`
+	NonNegative    int     `json:"nonNegativeIntervals"`
+	LargestGainPct float64 `json:"largestGainPct"`
 }
 
 // evaluatePricingScan chooses only sustained, non-spike-driven booked profit

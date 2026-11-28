@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +20,32 @@ const (
 	maxPricingCodeLength  = 32_000
 )
 
-var pricingCodePattern = regexp.MustCompile(`^DB1-[A-Z2-7]+(?:-[A-Z2-7]+)*$`)
+var (
+	pricingCodePattern       = regexp.MustCompile(`^DB1-[A-Z2-7]+(?:-[A-Z2-7]+)*$`)
+	errPricingSyncActive     = errors.New("a pricing scan is already running")
+	errPricingSyncCandidates = errors.New("at least two online accounts must support pricing sync")
+	errPricingSyncTooMany    = errors.New("pricing sync is limited to 20 target accounts")
+)
+
+type pricingScanConfig struct {
+	Duration        time.Duration
+	Interval        time.Duration
+	MinSamples      int
+	MinSpan         time.Duration
+	MaxTelemetryAge time.Duration
+	OperationTTL    time.Duration
+}
+
+func defaultPricingScanConfig() pricingScanConfig {
+	return pricingScanConfig{
+		Duration:        60 * time.Second,
+		Interval:        5 * time.Second,
+		MinSamples:      8,
+		MinSpan:         50 * time.Second,
+		MaxTelemetryAge: 30 * time.Second,
+		OperationTTL:    5 * time.Minute,
+	}
+}
 
 type pricingSyncSourceView struct {
 	ID       int64  `json:"id"`
@@ -35,35 +61,43 @@ type pricingSyncTargetView struct {
 	Applied int    `json:"applied,omitempty"`
 }
 
-type pricingSyncResponse struct {
-	Source  pricingSyncSourceView   `json:"source"`
-	Targets []pricingSyncTargetView `json:"targets"`
+type pricingSyncOperation struct {
+	ID         string                  `json:"id"`
+	Status     string                  `json:"status"`
+	StartedAt  int64                   `json:"startedAt"`
+	UpdatedAt  int64                   `json:"updatedAt"`
+	FinishedAt int64                   `json:"finishedAt,omitempty"`
+	DurationMs int64                   `json:"durationMs"`
+	ElapsedMs  int64                   `json:"elapsedMs"`
+	Samples    int                     `json:"samples"`
+	Message    string                  `json:"message,omitempty"`
+	Scan       *pricingScanWinner      `json:"scan,omitempty"`
+	Source     *pricingSyncSourceView  `json:"source,omitempty"`
+	Targets    []pricingSyncTargetView `json:"targets,omitempty"`
+
+	owner        string
+	candidateIDs []int64
 }
 
-// pricingSyncSource picks the highest fresh 1-hour profit among online owned
-// installations. The lower ID wins a tie so the same state always picks the
-// same source.
-func pricingSyncSource(installs []*store.Installation, online func(int64) bool) (*store.Installation, []*store.Installation) {
-	var source *store.Installation
-	for _, inst := range installs {
-		if inst == nil || !online(inst.ID) || inst.Telemetry == nil || inst.Telemetry.Profit == nil || inst.Telemetry.Profit.H1 == nil {
-			continue
-		}
-		if source == nil || *inst.Telemetry.Profit.H1 > *source.Telemetry.Profit.H1 ||
-			(*inst.Telemetry.Profit.H1 == *source.Telemetry.Profit.H1 && inst.ID < source.ID) {
-			source = inst
-		}
+func (op *pricingSyncOperation) clone() *pricingSyncOperation {
+	if op == nil {
+		return nil
 	}
-	if source == nil {
-		return nil, nil
+	cp := *op
+	if op.Scan != nil {
+		scan := *op.Scan
+		cp.Scan = &scan
 	}
-	targets := make([]*store.Installation, 0, len(installs))
-	for _, inst := range installs {
-		if inst != nil && inst.ID != source.ID {
-			targets = append(targets, inst)
+	if op.Source != nil {
+		source := *op.Source
+		if op.Source.Profit1H != nil {
+			profit := *op.Source.Profit1H
+			source.Profit1H = &profit
 		}
+		cp.Source = &source
 	}
-	return source, targets
+	cp.Targets = append([]pricingSyncTargetView(nil), op.Targets...)
+	return &cp
 }
 
 func hasPricingSyncCapability(inst *store.Installation) bool {
@@ -78,40 +112,215 @@ func hasPricingSyncCapability(inst *store.Installation) bool {
 	return false
 }
 
-// apiPricingSync exports pricing rules from the highest-1h-profit online
-// account and applies them to every other online account owned by the caller.
-// Pricing payloads stay in memory for this request and are never persisted or
-// logged by the panel.
-func (s *Server) apiPricingSync(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	_, user, ok := s.requireMutation(w, r)
-	if !ok {
-		return
+type pricingSyncManager struct {
+	srv    *Server
+	cfg    pricingScanConfig
+	mu     sync.Mutex
+	ops    map[string]*pricingSyncOperation
+	active map[string]string
+}
+
+func newPricingSyncManager(srv *Server, cfg pricingScanConfig) *pricingSyncManager {
+	defaults := defaultPricingScanConfig()
+	if cfg.Duration <= 0 {
+		cfg.Duration = defaults.Duration
+	}
+	if cfg.Interval <= 0 {
+		cfg.Interval = defaults.Interval
+	}
+	if cfg.MinSamples <= 0 {
+		cfg.MinSamples = defaults.MinSamples
+	}
+	if cfg.MinSpan <= 0 {
+		cfg.MinSpan = defaults.MinSpan
+	}
+	if cfg.MaxTelemetryAge <= 0 {
+		cfg.MaxTelemetryAge = defaults.MaxTelemetryAge
+	}
+	if cfg.OperationTTL <= 0 {
+		cfg.OperationTTL = defaults.OperationTTL
+	}
+	return &pricingSyncManager{srv: srv, cfg: cfg, ops: map[string]*pricingSyncOperation{}, active: map[string]string{}}
+}
+
+func (m *pricingSyncManager) start(owner string) (string, error) {
+	installs := m.srv.Store.InstallationsFor(owner)
+	candidates := make([]*store.Installation, 0, len(installs))
+	for _, inst := range installs {
+		if inst != nil && m.srv.Hub.Online(inst.ID) && hasPricingSyncCapability(inst) {
+			candidates = append(candidates, inst)
+		}
+	}
+	if len(candidates) < 2 {
+		return "", errPricingSyncCandidates
+	}
+	if len(candidates) > maxPricingSyncTargets+1 {
+		return "", errPricingSyncTooMany
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].ID < candidates[j].ID })
+	token, err := store.RandomToken(12)
+	if err != nil {
+		return "", err
+	}
+	now := time.Now()
+	op := &pricingSyncOperation{
+		ID:         "ps_" + token,
+		Status:     "scanning",
+		StartedAt:  now.UnixMilli(),
+		UpdatedAt:  now.UnixMilli(),
+		DurationMs: m.cfg.Duration.Milliseconds(),
+		owner:      owner,
+	}
+	for _, inst := range candidates {
+		op.candidateIDs = append(op.candidateIDs, inst.ID)
 	}
 
-	installs := s.Store.InstallationsFor(user.ID)
-	source, targets := pricingSyncSource(installs, s.Hub.Online)
-	if source == nil {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"message": "no online account has 1-hour profit data",
-			"status":  http.StatusConflict,
-		})
-		return
+	m.mu.Lock()
+	m.cleanupLocked(now)
+	if _, exists := m.active[owner]; exists {
+		m.mu.Unlock()
+		return "", errPricingSyncActive
 	}
-	if !hasPricingSyncCapability(source) {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"message": "the highest-profit account needs the updated mod for pricing sync",
-			"status":  http.StatusConflict,
-		})
-		return
-	}
+	m.ops[op.ID] = op
+	m.active[owner] = op.ID
+	m.mu.Unlock()
 
+	go m.run(op)
+	return op.ID, nil
+}
+
+func (m *pricingSyncManager) get(owner, id string) (*pricingSyncOperation, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.cleanupLocked(time.Now())
+	op, ok := m.ops[id]
+	if !ok || op.owner != owner {
+		return nil, false
+	}
+	return op.clone(), true
+}
+
+func (m *pricingSyncManager) cleanupLocked(now time.Time) {
+	for id, op := range m.ops {
+		if op.FinishedAt > 0 && now.Sub(time.UnixMilli(op.FinishedAt)) > m.cfg.OperationTTL {
+			delete(m.ops, id)
+			if m.active[op.owner] == id {
+				delete(m.active, op.owner)
+			}
+		}
+	}
+}
+
+func (m *pricingSyncManager) run(op *pricingSyncOperation) {
+	started := time.Now()
+	tracks := make(map[int64]*pricingScanTrack, len(op.candidateIDs))
+	for _, id := range op.candidateIDs {
+		tracks[id] = &pricingScanTrack{ID: id, Eligible: true}
+	}
+	m.sample(op, tracks)
+	samples := 1
+	m.progress(op, samples, time.Since(started))
+	for time.Since(started)+m.cfg.Interval < m.cfg.Duration {
+		time.Sleep(m.cfg.Interval)
+		m.sample(op, tracks)
+		samples++
+		m.progress(op, samples, time.Since(started))
+	}
+	if remaining := m.cfg.Duration - time.Since(started); remaining > 0 {
+		time.Sleep(remaining)
+	}
+	m.sample(op, tracks)
+	samples++
+	m.progress(op, samples, m.cfg.Duration)
+
+	ordered := make([]*pricingScanTrack, 0, len(tracks))
+	for _, id := range op.candidateIDs {
+		ordered = append(ordered, tracks[id])
+	}
+	winner, reason := evaluatePricingScan(ordered, m.cfg.MinSamples, m.cfg.MinSpan)
+	if winner == nil {
+		m.finish(op, "failed", reason)
+		return
+	}
+	source := m.installation(op.owner, winner.ID)
+	if _, ok := validPricingProfit(source, source != nil && m.srv.Hub.Online(source.ID), time.Now().UnixMilli(), m.cfg.MaxTelemetryAge); !ok {
+		m.finish(op, "failed", "the winning account changed before pricing could be applied")
+		return
+	}
+	profit := *source.Telemetry.Profit.H1
+	m.mu.Lock()
+	op.Status = "applying"
+	op.Scan = winner
+	op.Source = &pricingSyncSourceView{ID: source.ID, Name: source.Name, Profit1H: &profit}
+	op.Samples = samples
+	op.ElapsedMs = m.cfg.Duration.Milliseconds()
+	op.UpdatedAt = time.Now().UnixMilli()
+	m.mu.Unlock()
+
+	if reason := m.apply(op, source); reason != "" {
+		m.finish(op, "failed", reason)
+		return
+	}
+	m.finish(op, "completed", "")
+}
+
+func (m *pricingSyncManager) sample(op *pricingSyncOperation, tracks map[int64]*pricingScanTrack) {
+	installs := m.srv.Store.InstallationsFor(op.owner)
+	byID := make(map[int64]*store.Installation, len(installs))
+	for _, inst := range installs {
+		if inst != nil {
+			byID[inst.ID] = inst
+		}
+	}
+	now := time.Now()
+	for _, id := range op.candidateIDs {
+		track := tracks[id]
+		inst := byID[id]
+		value, ok := validPricingProfit(inst, inst != nil && m.srv.Hub.Online(id), now.UnixMilli(), m.cfg.MaxTelemetryAge)
+		if !ok {
+			track.Eligible = false
+			continue
+		}
+		if len(track.Values) == 0 {
+			track.FirstAt = now.UnixMilli()
+		}
+		track.LastAt = now.UnixMilli()
+		track.Values = append(track.Values, value)
+	}
+}
+
+func (m *pricingSyncManager) progress(op *pricingSyncOperation, samples int, elapsed time.Duration) {
+	m.mu.Lock()
+	op.Samples = samples
+	op.ElapsedMs = elapsed.Milliseconds()
+	op.UpdatedAt = time.Now().UnixMilli()
+	m.mu.Unlock()
+}
+
+func (m *pricingSyncManager) installation(owner string, id int64) *store.Installation {
+	for _, inst := range m.srv.Store.InstallationsFor(owner) {
+		if inst != nil && inst.ID == id {
+			return inst
+		}
+	}
+	return nil
+}
+
+func (m *pricingSyncManager) apply(op *pricingSyncOperation, source *store.Installation) string {
+	installs := m.srv.Store.InstallationsFor(op.owner)
+	targets := make([]*store.Installation, 0, len(installs))
+	for _, inst := range installs {
+		if inst != nil && inst.ID != source.ID {
+			targets = append(targets, inst)
+		}
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i].ID < targets[j].ID })
 	results := make([]pricingSyncTargetView, len(targets))
 	eligible := make([]int, 0, len(targets))
 	for i, inst := range targets {
 		results[i] = pricingSyncTargetView{ID: inst.ID, Name: inst.Name}
 		switch {
-		case !s.Hub.Online(inst.ID):
+		case !m.srv.Hub.Online(inst.ID):
 			results[i].Status = "offline"
 		case !hasPricingSyncCapability(inst):
 			results[i].Status = "unsupported"
@@ -121,44 +330,23 @@ func (s *Server) apiPricingSync(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if len(eligible) == 0 {
-		writeJSON(w, http.StatusConflict, map[string]any{
-			"message": "no other online account supports pricing sync",
-			"status":  http.StatusConflict,
-		})
-		return
+		return "no other online account supports pricing sync"
 	}
 	if len(eligible) > maxPricingSyncTargets {
-		writeJSON(w, http.StatusBadRequest, map[string]any{
-			"message": "pricing sync is limited to 20 target accounts",
-			"status":  http.StatusBadRequest,
-		})
-		return
+		return "pricing sync is limited to 20 target accounts"
 	}
-
-	// Charge the same per-user command budget for the export and every apply
-	// before dispatching anything, so a batch cannot bypass command limits.
 	now := time.Now()
 	for i := 0; i <= len(eligible); i++ {
-		if !s.CommandLimiter.allow("command:"+user.ID, now) {
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{
-				"message": "too many commands",
-				"status":  http.StatusTooManyRequests,
-			})
-			return
+		if !m.srv.CommandLimiter.allow("command:"+op.owner, now) {
+			return "too many commands"
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	exported, err := s.Hub.PanelRequest(ctx, source.ID, map[string]any{
-		"op": "data", "name": "pricingcode",
-	})
+	exported, err := m.srv.Hub.PanelRequest(ctx, source.ID, map[string]any{"op": "pricing_export"})
 	if err != nil || exported == nil || exported.Status != http.StatusOK {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"message": "could not export pricing rules from the source account",
-			"status":  http.StatusBadGateway,
-		})
-		return
+		return "could not export pricing rules from the source account"
 	}
 	var exportBody struct {
 		OK   bool   `json:"ok"`
@@ -166,11 +354,7 @@ func (s *Server) apiPricingSync(w http.ResponseWriter, r *http.Request) {
 	}
 	if json.Unmarshal(exported.Body, &exportBody) != nil || !exportBody.OK ||
 		len(exportBody.Code) > maxPricingCodeLength || !pricingCodePattern.MatchString(exportBody.Code) {
-		writeJSON(w, http.StatusBadGateway, map[string]any{
-			"message": "the source account returned invalid pricing rules",
-			"status":  http.StatusBadGateway,
-		})
-		return
+		return "the source account returned invalid pricing rules"
 	}
 
 	var wg sync.WaitGroup
@@ -180,7 +364,7 @@ func (s *Server) apiPricingSync(w http.ResponseWriter, r *http.Request) {
 		inst := targets[index]
 		go func() {
 			defer wg.Done()
-			applied, reason := s.applyPricingRules(ctx, inst.ID, exportBody.Code)
+			applied, reason := m.applyPricingRules(ctx, inst.ID, exportBody.Code)
 			results[index].Status = "applied"
 			results[index].Applied = applied
 			if reason != "" {
@@ -191,18 +375,16 @@ func (s *Server) apiPricingSync(w http.ResponseWriter, r *http.Request) {
 		}()
 	}
 	wg.Wait()
-
-	profit := *source.Telemetry.Profit.H1
-	writeJSON(w, http.StatusOK, pricingSyncResponse{
-		Source:  pricingSyncSourceView{ID: source.ID, Name: source.Name, Profit1H: &profit},
-		Targets: results,
-	})
+	m.mu.Lock()
+	op.Targets = append([]pricingSyncTargetView(nil), results...)
+	op.UpdatedAt = time.Now().UnixMilli()
+	m.mu.Unlock()
+	return ""
 }
 
-func (s *Server) applyPricingRules(ctx context.Context, id int64, code string) (int, string) {
-	res, err := s.Hub.PanelRequest(ctx, id, map[string]any{
-		"op": "change", "name": "pricingcode",
-		"form": map[string]any{"code": code},
+func (m *pricingSyncManager) applyPricingRules(ctx context.Context, id int64, code string) (int, string) {
+	res, err := m.srv.Hub.PanelRequest(ctx, id, map[string]any{
+		"op": "pricing_apply", "code": code,
 	})
 	if err != nil {
 		if errors.Is(err, relay.ErrOffline) {
@@ -229,4 +411,61 @@ func (s *Server) applyPricingRules(ctx context.Context, id int64, code string) (
 		return 0, reason
 	}
 	return body.Applied, ""
+}
+
+func (m *pricingSyncManager) finish(op *pricingSyncOperation, status, message string) {
+	m.mu.Lock()
+	op.Status = status
+	op.Message = message
+	op.FinishedAt = time.Now().UnixMilli()
+	op.UpdatedAt = op.FinishedAt
+	delete(m.active, op.owner)
+	m.mu.Unlock()
+}
+
+// apiPricingSync starts a one-minute scan. The result is polled through the
+// status route so proxies do not time out while the panel observes accounts.
+func (s *Server) apiPricingSync(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	_, user, ok := s.requireMutation(w, r)
+	if !ok {
+		return
+	}
+	if s.PricingSync == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"message": "pricing sync unavailable", "status": http.StatusServiceUnavailable})
+		return
+	}
+	id, err := s.PricingSync.start(user.ID)
+	if err != nil {
+		status := http.StatusInternalServerError
+		switch {
+		case errors.Is(err, errPricingSyncActive), errors.Is(err, errPricingSyncCandidates):
+			status = http.StatusConflict
+		case errors.Is(err, errPricingSyncTooMany):
+			status = http.StatusBadRequest
+		}
+		writeJSON(w, status, map[string]any{"message": err.Error(), "status": status})
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"id": id, "status": "scanning", "durationMs": s.PricingSync.cfg.Duration.Milliseconds(),
+	})
+}
+
+func (s *Server) apiPricingSyncStatus(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	_, user, ok := s.requireSession(w, r)
+	if !ok {
+		return
+	}
+	if s.PricingSync == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"message": "pricing sync unavailable", "status": http.StatusServiceUnavailable})
+		return
+	}
+	op, ok := s.PricingSync.get(user.ID, r.PathValue("id"))
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{"message": "pricing sync not found", "status": http.StatusNotFound})
+		return
+	}
+	writeJSON(w, http.StatusOK, op)
 }
