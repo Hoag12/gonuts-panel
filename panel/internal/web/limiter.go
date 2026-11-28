@@ -38,6 +38,15 @@ func newLimiter(perMinute, burst float64) *limiter {
 // allow takes one token from key's bucket. It reports false when the bucket is
 // empty. A fresh key starts full.
 func (l *limiter) allow(key string, now time.Time) bool {
+	return l.allowN(key, now, 1)
+}
+
+// allowN atomically reserves n tokens. A failed reservation leaves the bucket
+// unchanged, so a batch cannot partially consume its command budget.
+func (l *limiter) allowN(key string, now time.Time, n int) bool {
+	if n <= 0 {
+		return false
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b := l.buckets[key]
@@ -50,10 +59,10 @@ func (l *limiter) allow(key string, now time.Time) bool {
 	}
 	b.tokens = math.Min(l.burst, b.tokens+now.Sub(b.last).Seconds()*l.rate)
 	b.last = now
-	if b.tokens < 1 {
+	if b.tokens < float64(n) {
 		return false
 	}
-	b.tokens--
+	b.tokens -= float64(n)
 	return true
 }
 

@@ -19,6 +19,7 @@ import (
 type pricingSyncFrame struct {
 	id    int64
 	frame map[string]any
+	at    time.Time
 }
 
 type pricingSyncRelay struct {
@@ -37,8 +38,11 @@ func (r *pricingSyncRelay) Online(id int64) bool {
 func (r *pricingSyncRelay) SendCommand(int64, string) (string, error) { return "cmd_test", nil }
 
 func (r *pricingSyncRelay) PanelRequest(ctx context.Context, id int64, frame map[string]any) (*relay.PanelResult, error) {
+	if !r.Online(id) {
+		return nil, relay.ErrOffline
+	}
 	r.mu.Lock()
-	r.frames = append(r.frames, pricingSyncFrame{id: id, frame: frame})
+	r.frames = append(r.frames, pricingSyncFrame{id: id, frame: frame, at: time.Now()})
 	r.mu.Unlock()
 	if r.panel == nil {
 		return nil, relay.ErrOffline
@@ -177,6 +181,30 @@ func waitPricingOperation(t *testing.T, f *pricingSyncFixture, id string) *prici
 	return nil
 }
 
+func waitPricingStatus(t *testing.T, f *pricingSyncFixture, id, want string) *pricingSyncOperation {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		rec := f.getOperation(id, f.token)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status poll: %d %s", rec.Code, rec.Body)
+		}
+		var op pricingSyncOperation
+		if err := json.Unmarshal(rec.Body.Bytes(), &op); err != nil {
+			t.Fatal(err)
+		}
+		if op.Status == want {
+			return &op
+		}
+		if op.Status == "failed" || op.Status == "completed" {
+			t.Fatalf("operation reached %q before %q", op.Status, want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("operation did not reach %q", want)
+	return nil
+}
+
 func TestPricingSyncScansBeforeChoosingSustainedGrowerAndApplying(t *testing.T) {
 	f := newPricingSyncFixture(t)
 	flat := addPricingClient(t, f.store, "u1", int64p(1000), []string{"panel", "pricing_sync"})
@@ -200,6 +228,7 @@ func TestPricingSyncScansBeforeChoosingSustainedGrowerAndApplying(t *testing.T) 
 		}
 	}
 
+	scanStarted := time.Now()
 	rec := f.post("")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("start status=%d body=%s", rec.Code, rec.Body)
@@ -253,6 +282,9 @@ func TestPricingSyncScansBeforeChoosingSustainedGrowerAndApplying(t *testing.T) 
 	}
 	exports, applies := 0, 0
 	for _, recorded := range frames {
+		if recorded.at.Sub(scanStarted) < f.srv.PricingSync.cfg.Duration-5*time.Millisecond {
+			t.Fatalf("relay used before scan deadline: %v", recorded.at.Sub(scanStarted))
+		}
 		switch recorded.frame["op"] {
 		case "pricing_export":
 			if recorded.id != steady.ID {
@@ -380,6 +412,137 @@ func TestPricingSyncStatusIsOwnerScoped(t *testing.T) {
 	}
 	if rec := f.getOperation(started.ID, ""); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("anonymous status=%d body=%s", rec.Code, rec.Body)
+	}
+}
+
+func TestPricingSyncExposesApplyingStateBeforeTargetDispatch(t *testing.T) {
+	f := newPricingSyncFixture(t)
+	source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	f.relay.online[source.ID], f.relay.online[target.ID] = true, true
+	exportEntered := make(chan struct{})
+	releaseExport := make(chan struct{})
+	f.relay.panel = func(_ context.Context, _ int64, frame map[string]any) (*relay.PanelResult, error) {
+		if frame["op"] == "pricing_export" {
+			close(exportEntered)
+			<-releaseExport
+			return pricingPanelResponse(200, `{"ok":true,"code":"DB1-TEST"}`), nil
+		}
+		return pricingPanelResponse(200, `{"ok":true,"applied":3}`), nil
+	}
+	rec := f.post("")
+	var started struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &started)
+	for i := 1; i <= 8; i++ {
+		setPricingProfit(t, f.store, source.ID, int64(100+i*20))
+		setPricingProfit(t, f.store, target.ID, 100)
+		time.Sleep(10 * time.Millisecond)
+	}
+	op := waitPricingStatus(t, f, started.ID, "applying")
+	if op.Source == nil || op.Scan == nil {
+		t.Fatalf("applying operation=%+v", op)
+	}
+	select {
+	case <-exportEntered:
+	case <-time.After(time.Second):
+		t.Fatal("export was not requested")
+	}
+	frames := f.relay.recorded()
+	if len(frames) != 1 || frames[0].frame["op"] != "pricing_export" {
+		t.Fatalf("frames before export release=%v", frames)
+	}
+	close(releaseExport)
+	if done := waitPricingOperation(t, f, started.ID); done.Status != "completed" {
+		t.Fatalf("operation=%+v", done)
+	}
+}
+
+func TestPricingSyncInvalidExportFailsWithoutApplying(t *testing.T) {
+	f := newPricingSyncFixture(t)
+	source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	f.relay.online[source.ID], f.relay.online[target.ID] = true, true
+	f.relay.panel = func(context.Context, int64, map[string]any) (*relay.PanelResult, error) {
+		return pricingPanelResponse(200, `{"ok":true,"code":""}`), nil
+	}
+	rec := f.post("")
+	var started struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &started)
+	for i := 1; i <= 8; i++ {
+		setPricingProfit(t, f.store, source.ID, int64(100+i*20))
+		setPricingProfit(t, f.store, target.ID, 100)
+		time.Sleep(10 * time.Millisecond)
+	}
+	op := waitPricingOperation(t, f, started.ID)
+	if op.Status != "failed" || !strings.Contains(op.Message, "invalid pricing rules") {
+		t.Fatalf("operation=%+v", op)
+	}
+	if frames := f.relay.recorded(); len(frames) != 1 || frames[0].frame["op"] != "pricing_export" {
+		t.Fatalf("frames=%v", frames)
+	}
+}
+
+func TestPricingSyncTargetFailureAndPostScanOfflineAreReported(t *testing.T) {
+	for _, offline := range []bool{false, true} {
+		f := newPricingSyncFixture(t)
+		source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+		target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+		f.relay.online[source.ID], f.relay.online[target.ID] = true, true
+		f.relay.panel = func(_ context.Context, id int64, frame map[string]any) (*relay.PanelResult, error) {
+			if frame["op"] == "pricing_export" {
+				if offline {
+					f.relay.online[target.ID] = false
+				}
+				return pricingPanelResponse(200, `{"ok":true,"code":"DB1-TEST"}`), nil
+			}
+			if id == target.ID && !offline {
+				return pricingPanelResponse(200, `{"ok":false,"note":"pricing rejected"}`), nil
+			}
+			return pricingPanelResponse(200, `{"ok":true,"applied":3}`), nil
+		}
+		rec := f.post("")
+		var started struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &started)
+		for i := 1; i <= 8; i++ {
+			setPricingProfit(t, f.store, source.ID, int64(100+i*20))
+			setPricingProfit(t, f.store, target.ID, 100)
+			time.Sleep(10 * time.Millisecond)
+		}
+		op := waitPricingOperation(t, f, started.ID)
+		if op.Status != "completed" || len(op.Targets) != 1 || op.Targets[0].Status != "failed" {
+			t.Fatalf("offline=%v operation=%+v", offline, op)
+		}
+		want := "pricing rejected"
+		if offline {
+			want = "client went offline"
+		}
+		if op.Targets[0].Reason != want {
+			t.Fatalf("offline=%v reason=%q want=%q", offline, op.Targets[0].Reason, want)
+		}
+	}
+}
+
+func TestPricingSyncOperationExpiresAfterTTL(t *testing.T) {
+	f := newPricingSyncFixture(t)
+	f.srv.PricingSync.cfg.OperationTTL = 5 * time.Millisecond
+	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	second := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	f.relay.online[first.ID], f.relay.online[second.ID] = true, true
+	rec := f.post("")
+	var started struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &started)
+	_ = waitPricingOperation(t, f, started.ID)
+	time.Sleep(10 * time.Millisecond)
+	if rec := f.getOperation(started.ID, f.token); rec.Code != http.StatusNotFound {
+		t.Fatalf("expired status=%d body=%s", rec.Code, rec.Body)
 	}
 }
 

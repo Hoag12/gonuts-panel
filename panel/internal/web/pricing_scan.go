@@ -37,20 +37,28 @@ func evaluatePricingScan(tracks []*pricingScanTrack, minSamples int, minSpan tim
 			continue
 		}
 		values := track.Values
-		delta := values[len(values)-1] - values[0]
-		if delta <= 0 {
+		delta, ok := subtractInt64(values[len(values)-1], values[0])
+		if !ok || delta <= 0 {
 			continue
 		}
 		nonNegative := 0
 		largestGain := int64(0)
+		reject := false
 		for i := 1; i < len(values); i++ {
-			change := values[i] - values[i-1]
+			change, ok := subtractInt64(values[i], values[i-1])
+			if !ok {
+				reject = true
+				break
+			}
 			if change >= 0 {
 				nonNegative++
 			}
 			if change > largestGain {
 				largestGain = change
 			}
+		}
+		if reject {
+			continue
 		}
 		intervals := len(values) - 1
 		if nonNegative < int(math.Ceil(float64(intervals)*0.60)) {
@@ -61,7 +69,7 @@ func evaluatePricingScan(tracks []*pricingScanTrack, minSamples int, minSpan tim
 			continue
 		}
 		// One interval may not explain more than 80% of the net gain.
-		if largestGain*5 > delta*4 {
+		if largestGain > delta/5*4 {
 			continue
 		}
 		candidate := &pricingScanWinner{
@@ -83,6 +91,15 @@ func evaluatePricingScan(tracks []*pricingScanTrack, minSamples int, minSpan tim
 	return best, ""
 }
 
+func subtractInt64(a, b int64) (int64, bool) {
+	const maxInt64 = int64(^uint64(0) >> 1)
+	const minInt64 = -maxInt64 - 1
+	if (b > 0 && a < minInt64+b) || (b < 0 && a > maxInt64+b) {
+		return 0, false
+	}
+	return a - b, true
+}
+
 func median3(a, b, c int64) int64 {
 	if a > b {
 		a, b = b, a
@@ -102,9 +119,13 @@ func validPricingProfit(inst *store.Installation, online bool, now int64, maxAge
 		inst.Telemetry.Profit.Source != "booked" || inst.Telemetry.At <= 0 {
 		return 0, false
 	}
+	profit := *inst.Telemetry.Profit.H1
+	if profit < -1_000_000_000_000 || profit > 1_000_000_000_000 {
+		return 0, false
+	}
 	age := now - inst.Telemetry.At
 	if age < -5_000 || age > maxAge.Milliseconds() {
 		return 0, false
 	}
-	return *inst.Telemetry.Profit.H1, true
+	return profit, true
 }

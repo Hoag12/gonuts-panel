@@ -23,6 +23,23 @@ func TestLimiterBurstAndRefill(t *testing.T) {
 	}
 }
 
+func TestLimiterAtomicReservationDoesNotPartiallyCharge(t *testing.T) {
+	l := newLimiter(60, 3)
+	now := time.Unix(0, 0)
+	if !l.allowN("ip", now, 2) {
+		t.Fatal("two-token reservation should succeed")
+	}
+	if !l.allow("ip", now) {
+		t.Fatal("remaining token should be usable")
+	}
+	if l.allowN("ip", now, 2) {
+		t.Fatal("oversized reservation should fail")
+	}
+	if l.allow("ip", now) {
+		t.Fatal("failed reservation must not leave a partial charge")
+	}
+}
+
 // TestLimiterEvictsOldestWithEmptyKey proves the eviction pick uses an explicit
 // found flag rather than "" as a sentinel: with the empty string as the oldest
 // bucket's key, a sentinel comparison silently picks whichever bucket the map

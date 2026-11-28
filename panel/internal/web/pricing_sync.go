@@ -47,6 +47,14 @@ func defaultPricingScanConfig() pricingScanConfig {
 	}
 }
 
+func pricingSampleOffsets(duration, interval time.Duration) []time.Duration {
+	offsets := []time.Duration{0}
+	for at := interval; at < duration; at += interval {
+		offsets = append(offsets, at)
+	}
+	return append(offsets, duration)
+}
+
 type pricingSyncSourceView struct {
 	ID       int64  `json:"id"`
 	Name     string `json:"name"`
@@ -212,26 +220,26 @@ func (m *pricingSyncManager) cleanupLocked(now time.Time) {
 }
 
 func (m *pricingSyncManager) run(op *pricingSyncOperation) {
+	defer func() {
+		if recover() != nil {
+			m.finish(op, "failed", "internal pricing scan error")
+		}
+	}()
 	started := time.Now()
 	tracks := make(map[int64]*pricingScanTrack, len(op.candidateIDs))
 	for _, id := range op.candidateIDs {
 		tracks[id] = &pricingScanTrack{ID: id, Eligible: true}
 	}
-	m.sample(op, tracks)
-	samples := 1
-	m.progress(op, samples, time.Since(started))
-	for time.Since(started)+m.cfg.Interval < m.cfg.Duration {
-		time.Sleep(m.cfg.Interval)
+	offsets := pricingSampleOffsets(m.cfg.Duration, m.cfg.Interval)
+	for i, offset := range offsets {
+		if i > 0 {
+			if wait := time.Until(started.Add(offset)); wait > 0 {
+				time.Sleep(wait)
+			}
+		}
 		m.sample(op, tracks)
-		samples++
-		m.progress(op, samples, time.Since(started))
+		m.progress(op, i+1, offset)
 	}
-	if remaining := m.cfg.Duration - time.Since(started); remaining > 0 {
-		time.Sleep(remaining)
-	}
-	m.sample(op, tracks)
-	samples++
-	m.progress(op, samples, m.cfg.Duration)
 
 	ordered := make([]*pricingScanTrack, 0, len(tracks))
 	for _, id := range op.candidateIDs {
@@ -252,7 +260,7 @@ func (m *pricingSyncManager) run(op *pricingSyncOperation) {
 	op.Status = "applying"
 	op.Scan = winner
 	op.Source = &pricingSyncSourceView{ID: source.ID, Name: source.Name, Profit1H: &profit}
-	op.Samples = samples
+	op.Samples = len(offsets)
 	op.ElapsedMs = m.cfg.Duration.Milliseconds()
 	op.UpdatedAt = time.Now().UnixMilli()
 	m.mu.Unlock()
@@ -335,11 +343,8 @@ func (m *pricingSyncManager) apply(op *pricingSyncOperation, source *store.Insta
 	if len(eligible) > maxPricingSyncTargets {
 		return "pricing sync is limited to 20 target accounts"
 	}
-	now := time.Now()
-	for i := 0; i <= len(eligible); i++ {
-		if !m.srv.CommandLimiter.allow("command:"+op.owner, now) {
-			return "too many commands"
-		}
+	if !m.srv.CommandLimiter.allowN("command:"+op.owner, time.Now(), 1+len(eligible)) {
+		return "too many commands"
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

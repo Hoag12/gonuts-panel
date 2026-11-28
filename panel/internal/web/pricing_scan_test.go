@@ -96,3 +96,31 @@ func TestValidPricingProfitRequiresFreshBookedOnlineData(t *testing.T) {
 		t.Fatal("unsupported account accepted")
 	}
 }
+
+func TestPricingSampleOffsetsProduceThirteenProductionSamples(t *testing.T) {
+	offsets := pricingSampleOffsets(60*time.Second, 5*time.Second)
+	if len(offsets) != 13 || offsets[0] != 0 || offsets[len(offsets)-1] != 60*time.Second {
+		t.Fatalf("offsets=%v", offsets)
+	}
+	for i := 1; i < len(offsets); i++ {
+		if offsets[i]-offsets[i-1] != 5*time.Second {
+			t.Fatalf("sample spacing at %d = %v", i, offsets[i]-offsets[i-1])
+		}
+	}
+}
+
+func TestPricingScanSpikeBoundaryAndOverflow(t *testing.T) {
+	now := time.Now().UnixMilli()
+	exact := scanTrack(1, now, now+60_000, 100, 100, 100, 100, 100, 100, 120, 200)
+	if winner, _ := evaluatePricingScan([]*pricingScanTrack{exact}, 8, 50*time.Second); winner == nil {
+		t.Fatal("exact 80% boundary should be allowed")
+	}
+	over := scanTrack(2, now, now+60_000, 100, 100, 100, 100, 100, 100, 110, 200)
+	if winner, _ := evaluatePricingScan([]*pricingScanTrack{over}, 8, 50*time.Second); winner != nil {
+		t.Fatalf("over-80%% spike accepted: %+v", winner)
+	}
+	extreme := scanTrack(3, now, now+60_000, -1<<63, 0, 0, 0, 0, 0, 0, 1<<63-1)
+	if winner, _ := evaluatePricingScan([]*pricingScanTrack{extreme}, 8, 50*time.Second); winner != nil {
+		t.Fatalf("overflowing track accepted: %+v", winner)
+	}
+}
