@@ -70,11 +70,13 @@ credentials, panel links, item filters, slot limits, or offline clients.
 - Load only the caller's installations. Select the source from online clients
   with non-null 1-hour profit. Reject when no source, no eligible target, or the
   selected source lacks `pricing_sync`.
-- Request `GET /api/pricingcode` from the source through `Hub.PanelRequest`.
-  Require a successful response and a valid nonempty code no larger than
-  32,000 characters.
+- Request the `pricingcode` data page from the source through
+  `Hub.PanelRequest` using `{op:"data",name:"pricingcode"}`. Require a
+  successful response and a valid nonempty code no larger than 32,000
+  characters.
 - For each other online owned client with `pricing_sync`, send the code through
-  `POST /api/pricingcode` using `Hub.PanelRequest`.
+  `Hub.PanelRequest` using
+  `{op:"change",name:"pricingcode",form:{"code":code}}`.
 - Return HTTP 200 with a structured result when the operation runs, including
   partial target failures. Return 400/404/409/429/502 for invalid requests,
   missing source/targets, unsupported source, throttling, and relay/export
