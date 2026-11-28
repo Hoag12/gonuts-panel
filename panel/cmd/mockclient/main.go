@@ -140,15 +140,13 @@ func handlePanel(m *mock, frame map[string]any) {
 		reply["body"] = `{"pageId":"MONEY","pages":[]}`
 	case "data", "change":
 		reply["contentType"] = "application/json"
-		if frame["name"] == "pricingcode" {
-			if op == "data" {
-				reply["body"] = `{"ok":true,"code":"DB1-TEST"}`
-			} else {
-				reply["body"] = `{"ok":true,"applied":3}`
-			}
-		} else {
-			reply["body"] = `{"ok":true}`
-		}
+		reply["body"] = `{"ok":true}`
+	case "pricing_export":
+		reply["contentType"] = "application/json"
+		reply["body"] = `{"ok":true,"code":"DB1-TEST"}`
+	case "pricing_apply":
+		reply["contentType"] = "application/json"
+		reply["body"] = `{"ok":true,"applied":3}`
 	case "act":
 		reply["status"] = 204
 		reply["contentType"] = "text/plain"
