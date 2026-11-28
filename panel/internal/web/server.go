@@ -175,6 +175,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /dashboard/api/swarm", s.swarmRank)
 	mux.HandleFunc("POST /dashboard/api/pair/code", s.apiPairCode)
 	mux.HandleFunc("POST /dashboard/api/installations/{id}/command", s.apiCommand)
+	mux.HandleFunc("POST /dashboard/api/sync/pricing", s.apiPricingSync)
 	mux.HandleFunc("POST /dashboard/api/installations/{id}/rename", s.apiRename)
 	mux.HandleFunc("DELETE /dashboard/api/installations/{id}", s.apiUnlink)
 	mux.HandleFunc("GET /dashboard/events", s.sse)

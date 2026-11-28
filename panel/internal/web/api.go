@@ -163,14 +163,15 @@ func (s *Server) stateView(sess *store.Session, user *store.User) map[string]any
 			s.prefetchPanel(inst.ID)
 		}
 		out = append(out, map[string]any{
-			"id":          inst.ID,
-			"name":        inst.Name,
-			"build":       inst.Build,
-			"hive":        inst.Hive,
-			"online":      online,
-			"lastSeen":    inst.LastSeen,
-			"telemetry":   store.CloneTelemetry(inst.Telemetry),
-			"lastCommand": commandView(s.Store.LastCommand(inst.ID)),
+			"id":           inst.ID,
+			"name":         inst.Name,
+			"build":        inst.Build,
+			"hive":         inst.Hive,
+			"capabilities": append([]string(nil), inst.Capabilities...),
+			"online":       online,
+			"lastSeen":     inst.LastSeen,
+			"telemetry":    store.CloneTelemetry(inst.Telemetry),
+			"lastCommand":  commandView(s.Store.LastCommand(inst.ID)),
 		})
 	}
 	names := make([]string, 0, len(hives))
