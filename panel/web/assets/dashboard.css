@@ -129,6 +129,13 @@ main { max-width:1180px; margin:0 auto; padding:6px 20px 40px; }
 .hive-tiles b { display:block; margin-top:3px; font-size:17px; font-weight:400; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .hive-controls { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .hive-controls .btn { flex:0 0 auto; }
+.sync-results { width:100%; display:grid; gap:4px; padding:8px 10px; background:var(--inset);
+  border:1px solid var(--edge); border-radius:5px; font-size:12px; }
+.sync-result { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+.sync-result .sync-name { min-width:0; overflow-wrap:anywhere; }
+.sync-result .sync-status { color:var(--muted); text-align:right; }
+.sync-result.applied .sync-status { color:var(--gold); }
+.sync-result.failed .sync-status { color:var(--bad); }
 .top .seg { flex:0 0 auto; }
 @media (max-width:600px) { .top .seg { order:3; } }
 @media (max-width:600px) {

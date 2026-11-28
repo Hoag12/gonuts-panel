@@ -33,12 +33,12 @@ func (m *mock) write(v any) error {
 	return m.conn.WriteJSON(v)
 }
 
-func telemetry() map[string]any {
+func telemetry(profit1H int64) map[string]any {
 	return map[string]any{
 		"type": "telemetry", "at": time.Now().UnixMilli(),
 		"state": "SCANNING", "detail": "Evaluating configured trades", "account": "MockAccount",
 		"listed": 1, "slots": 18, "bank": 128000000, "trades": 23,
-		"profit":    map[string]any{"h1": 19000, "h24": 45000, "source": "booked"},
+		"profit":    map[string]any{"h1": profit1H, "h24": 45000, "source": "booked"},
 		"sales":     map[string]any{"h1": 2, "h24": 22},
 		"purchases": map[string]any{"h24": 24},
 		"listings":  map[string]any{"h24": 8},
@@ -53,12 +53,13 @@ func main() {
 	base := flag.String("base", "http://localhost:8080", "relay base URL")
 	code := flag.String("code", "", "pairing code")
 	name := flag.String("name", "Mock bot", "client label")
+	profit1H := flag.Int64("profit1h", 19000, "reported 1-hour profit")
 	flag.Parse()
 	if *code == "" {
 		log.Fatal("-code is required")
 	}
 	body, _ := json.Marshal(map[string]any{"code": *code, "protocols": []int{1}, "name": *name,
-		"build": "mock-1", "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel"}})
+		"build": "mock-1", "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel", "pricing_sync"}})
 	resp, err := http.Post(*base+"/dashboard/api/pair/redeem", "application/json", bytes.NewReader(body))
 	if err != nil {
 		log.Fatal(err)
@@ -86,19 +87,19 @@ func main() {
 	defer conn.Close()
 	m := &mock{conn: conn}
 	if err := m.write(map[string]any{"type": "hello", "protocols": []int{1}, "build": "mock-1",
-		"name": *name, "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel"}}); err != nil {
+		"name": *name, "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel", "pricing_sync"}}); err != nil {
 		log.Fatal(err)
 	}
 	// Send the first telemetry frame immediately; the dashboard should not
 	// wait for the ten-second ticker to show a live bot.
-	if err := m.write(telemetry()); err != nil {
+	if err := m.write(telemetry(*profit1H)); err != nil {
 		log.Fatal(err)
 	}
 	go func() {
 		t := time.NewTicker(10 * time.Second)
 		defer t.Stop()
 		for range t.C {
-			_ = m.write(telemetry())
+			_ = m.write(telemetry(*profit1H))
 		}
 	}()
 	for {
@@ -119,7 +120,7 @@ func main() {
 			id, _ := frame["id"].(string)
 			_ = m.write(map[string]any{"type": "ack", "id": id})
 			_ = m.write(map[string]any{"type": "result", "id": id, "status": "completed", "reason": ""})
-			_ = m.write(telemetry())
+			_ = m.write(telemetry(*profit1H))
 		case "panel":
 			handlePanel(m, frame)
 		}
@@ -139,7 +140,15 @@ func handlePanel(m *mock, frame map[string]any) {
 		reply["body"] = `{"pageId":"MONEY","pages":[]}`
 	case "data", "change":
 		reply["contentType"] = "application/json"
-		reply["body"] = `{"ok":true}`
+		if frame["name"] == "pricingcode" {
+			if op == "data" {
+				reply["body"] = `{"ok":true,"code":"DB1-TEST"}`
+			} else {
+				reply["body"] = `{"ok":true,"applied":3}`
+			}
+		} else {
+			reply["body"] = `{"ok":true}`
+		}
 	case "act":
 		reply["status"] = 204
 		reply["contentType"] = "text/plain"

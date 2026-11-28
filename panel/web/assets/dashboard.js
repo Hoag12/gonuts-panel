@@ -224,6 +224,11 @@ function selectedInstallations(data) {
   const all = data.installations || [];
   return scope === 'all' ? all : all.filter(i => String(i.id) === String(scope));
 }
+function pricingSource(installs) {
+  return installs
+    .filter(i => i.online && i.telemetry?.profit?.h1 != null)
+    .sort((a, b) => b.telemetry.profit.h1 - a.telemetry.profit.h1 || a.id - b.id)[0] || null;
+}
 function renderHive(data) {
   const all = data.installations || [];
   if (!all.length) { $('hiveOverview').hidden = true; return; }
@@ -256,6 +261,10 @@ function renderHive(data) {
   $('hivePause').disabled = !online.length;
   $('hiveResume').disabled = !online.length;
   $('hiveRefresh').disabled = !online.length;
+  const topPricing = pricingSource(all);
+  const pricingTargets = topPricing ? all.filter(i => i.online && i.id !== topPricing.id && i.capabilities?.includes('pricing_sync')) : [];
+  $('hiveSyncPricing').disabled = !topPricing || !topPricing.capabilities?.includes('pricing_sync') || !pricingTargets.length;
+  $('hiveSyncPricing').onclick = syncPricing;
   $('hivePause').onclick = () => commandMany(online, 'pause');
   $('hiveResume').onclick = () => commandMany(online, 'resume');
   $('hiveRefresh').onclick = () => commandMany(online, 'snapshot');
@@ -304,6 +313,54 @@ async function commandMany(insts, cmd) {
     toast(cmd + ' sent to ' + targets.length + ' account' + (targets.length === 1 ? '' : 's'));
     setTimeout(load, 400);
   } catch (e) { toast(e.message, true); }
+}
+function pricingDisplayName(inst) {
+  const all = current?.installations || [];
+  const index = all.findIndex(i => i.id === inst.id);
+  return index >= 0 ? displayName(inst, index) : (inst.name || 'Account');
+}
+function renderPricingResults(data) {
+  const box = $('hiveSyncResults');
+  box.replaceChildren();
+  if (data.source) {
+    box.append(el('div', 'sync-result', 'Source: ' + pricingDisplayName(data.source) + ' · 1h profit ' + money(data.source.profit1h)));
+  }
+  for (const target of data.targets || []) {
+    const row = el('div', 'sync-result ' + (target.status || 'failed'));
+    const detail = target.status === 'applied'
+      ? 'applied ' + (target.applied || 0) + ' rule' + (target.applied === 1 ? '' : 's')
+      : (target.status || 'failed') + (target.reason ? ' · ' + target.reason : '');
+    row.append(el('span', 'sync-name', pricingDisplayName(target)), el('span', 'sync-status', detail));
+    box.append(row);
+  }
+  box.hidden = false;
+}
+async function syncPricing() {
+  const all = current?.installations || [];
+  const source = pricingSource(all);
+  if (!source) { toast('No online account has 1-hour profit data', true); return; }
+  const targets = all.filter(i => i.online && i.id !== source.id && i.capabilities?.includes('pricing_sync'));
+  if (!targets.length) { toast('No other online account supports pricing sync', true); return; }
+  const button = $('hiveSyncPricing');
+  button.disabled = true;
+  button.textContent = 'Syncing…';
+  const box = $('hiveSyncResults');
+  box.replaceChildren(el('div', 'muted', 'Exporting and applying pricing rules…'));
+  box.hidden = false;
+  try {
+    const data = await api('/dashboard/api/sync/pricing', { method: 'POST', body: '{}' });
+    renderPricingResults(data);
+    const applied = (data.targets || []).filter(i => i.status === 'applied').length;
+    const failed = (data.targets || []).filter(i => i.status === 'failed').length;
+    toast('Pricing synced to ' + applied + ' account' + (applied === 1 ? '' : 's') + (failed ? '; ' + failed + ' failed' : ''));
+    load();
+  } catch (e) {
+    box.replaceChildren(el('div', 'sync-result failed', e.message));
+    toast(e.message, true);
+  } finally {
+    button.textContent = 'Sync pricing';
+    button.disabled = false;
+  }
 }
 function command(id, cmd) {
   const inst = current && current.installations.find(i => i.id === id);

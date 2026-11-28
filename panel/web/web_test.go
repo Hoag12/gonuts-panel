@@ -2,8 +2,30 @@ package webassets
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 )
+
+func TestDashboardPricingSyncControlsArePresent(t *testing.T) {
+	page, err := FS.ReadFile("dashboard.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"hiveSyncPricing", "hiveSyncResults"} {
+		if !strings.Contains(string(page), `id="`+id+`"`) {
+			t.Errorf("dashboard.html lacks pricing sync node %q", id)
+		}
+	}
+	script, err := FS.ReadFile("assets/dashboard.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"function pricingSource", "/dashboard/api/sync/pricing", "hiveSyncResults"} {
+		if !strings.Contains(string(script), want) {
+			t.Errorf("dashboard.js lacks pricing sync wiring %q", want)
+		}
+	}
+}
 
 // TestHiddenAttributeIsHonored is a static guard for the dashboard's
 // hidden-toggled nodes. .modal sets display:grid and .hive-overview sets display:flex,
