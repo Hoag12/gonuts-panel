@@ -229,13 +229,13 @@ func TestPairingRedeemTrimsPaddedDetails(t *testing.T) {
 
 // modCapabilities mirrors DashboardProtocol.CAPABILITIES in the real mod.
 var modCapabilities = []string{
-	"pause", "resume", "snapshot", "panel", "swarm_enable", "swarm_disable",
-	"swarm_rank", "swarm_staff", "read_savings", "data_use", "settings_analysis",
-	"diagnostic_history",
+	"pause", "resume", "snapshot", "panel", "pricing_sync", "pricing_scan",
+	"swarm_enable", "swarm_disable", "swarm_rank", "swarm_staff", "read_savings", "data_use",
+	"settings_analysis", "diagnostic_history",
 }
 
 // TestPairingAcceptsRealModCapabilities is the C1 regression: the exact pairing
-// body the mod sends (twelve capabilities) must be accepted, not answered 400.
+// body the mod sends (fourteen capabilities) must be accepted, not answered 400.
 func TestPairingAcceptsRealModCapabilities(t *testing.T) {
 	s, st := newTestServer(t)
 	code, _, err := st.CreateCode("u1", time.Now())
@@ -243,7 +243,7 @@ func TestPairingAcceptsRealModCapabilities(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := `{"build":"0.1.1","name":"Laptop","hive":"hive_123","protocols":[1],` +
-		`"capabilities":["pause","resume","snapshot","panel","swarm_enable","swarm_disable",` +
+		`"capabilities":["pause","resume","snapshot","panel","pricing_sync","pricing_scan","swarm_enable","swarm_disable",` +
 		`"swarm_rank","swarm_staff","read_savings","data_use","settings_analysis","diagnostic_history"],` +
 		`"code":"` + code + `"}`
 	req := httptest.NewRequest("POST", "/dashboard/api/pair/redeem", strings.NewReader(body))

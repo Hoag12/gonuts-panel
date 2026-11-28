@@ -37,6 +37,7 @@ const (
 	sendBuffer              = 16
 	maxCloseReasonBytes     = 120
 	websocketCloseGoingAway = 1001
+	websocketCloseInternal  = 1011
 	websocketCloseProtocol  = 4400
 	websocketCloseForbidden = 4403
 	websocketCloseHeartbeat = 4408
@@ -609,12 +610,18 @@ func (h *Hub) ServeWS(w http.ResponseWriter, r *http.Request) {
 	c.lastSeen.Store(time.Now().UnixMilli())
 
 	var hello struct {
-		Type      string `json:"type"`
-		Protocols []int  `json:"protocols"`
+		Type         string   `json:"type"`
+		Protocols    []int    `json:"protocols"`
+		Capabilities []string `json:"capabilities"`
 	}
 	if err := json.Unmarshal(data, &hello); err != nil ||
-		hello.Type != "hello" || !hasProtocol(hello.Protocols, 1) {
+		hello.Type != "hello" || !hasProtocol(hello.Protocols, 1) || !ValidCaps(hello.Capabilities) {
 		c.closeWith(websocketCloseProtocol, "protocol 1 required")
+		h.dropClient(c)
+		return
+	}
+	if err := h.store.SetCapabilities(inst.ID, hello.Capabilities); err != nil {
+		c.closeWith(websocketCloseInternal, "capabilities unavailable")
 		h.dropClient(c)
 		return
 	}

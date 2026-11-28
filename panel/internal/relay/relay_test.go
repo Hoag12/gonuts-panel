@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -193,14 +194,15 @@ func TestValidators(t *testing.T) {
 // modCapabilities is the exact list the real mod advertises in its pairing
 // body and hello frame (DashboardProtocol.CAPABILITIES).
 var modCapabilities = []string{
-	"pause", "resume", "snapshot", "panel", "swarm_enable", "swarm_disable",
-	"swarm_rank", "swarm_staff", "read_savings", "data_use", "settings_analysis",
-	"diagnostic_history",
+	"pause", "resume", "snapshot", "panel", "pricing_sync", "pricing_scan",
+	"swarm_enable", "swarm_disable", "swarm_rank", "swarm_staff", "read_savings", "data_use",
+	"settings_analysis", "diagnostic_history",
 }
 
 // TestHandshakeAcceptsRealModCapabilities is the C1 regression: the relay used
-// to know only four capability names, so the real mod's twelve made every
-// handshake fail. A hello carrying all twelve must still be answered.
+// to know only four capability names, so the real mod's fourteen made every
+// handshake fail. A hello carrying all fourteen must still be answered and
+// must refresh capabilities stored by an older pairing.
 func TestHandshakeAcceptsRealModCapabilities(t *testing.T) {
 	r := newWSRig(t, Options{HeartbeatSeconds: 20, MaxMessageBytes: 32768, MaxPanelInFlight: 8})
 	conn, resp, err := r.dial(t, http.Header{"Authorization": {"Bearer " + r.cred}})
@@ -222,6 +224,39 @@ func TestHandshakeAcceptsRealModCapabilities(t *testing.T) {
 	}
 	if welcome["type"] != "welcome" {
 		t.Fatalf("welcome=%v", welcome)
+	}
+	stored, ok := r.store.Installation(r.inst.ID)
+	if !ok || !reflect.DeepEqual(stored.Capabilities, modCapabilities) {
+		t.Fatalf("hello did not refresh capabilities: got=%v want=%v", stored.Capabilities, modCapabilities)
+	}
+}
+
+func TestHandshakeReplacesCapabilitiesOnDowngrade(t *testing.T) {
+	r := newWSRig(t, Options{HeartbeatSeconds: 20, MaxMessageBytes: 32768, MaxPanelInFlight: 8})
+	connect := func(caps []string) {
+		conn, _, err := r.dial(t, http.Header{"Authorization": {"Bearer " + r.cred}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		hello := helloFrame()
+		hello["capabilities"] = caps
+		if err := conn.WriteJSON(hello); err != nil {
+			t.Fatal(err)
+		}
+		var welcome map[string]any
+		if err := conn.ReadJSON(&welcome); err != nil {
+			t.Fatal(err)
+		}
+		if welcome["type"] != "welcome" {
+			t.Fatalf("welcome=%v", welcome)
+		}
+		_ = conn.Close()
+	}
+	connect(modCapabilities)
+	connect([]string{"panel"})
+	stored, ok := r.store.Installation(r.inst.ID)
+	if !ok || !reflect.DeepEqual(stored.Capabilities, []string{"panel"}) {
+		t.Fatalf("downgrade did not replace capabilities: %v", stored.Capabilities)
 	}
 }
 
@@ -997,7 +1032,20 @@ func TestPanelRejectsMissingCapability(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.connectCred(t, plainCred)
+	conn, _, err := r.dial(t, http.Header{"Authorization": {"Bearer " + plainCred}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello := helloFrame()
+	hello["capabilities"] = []string{}
+	if err := conn.WriteJSON(hello); err != nil {
+		t.Fatal(err)
+	}
+	var welcome map[string]any
+	if err := conn.ReadJSON(&welcome); err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
 	if _, err := r.hub.PanelRequest(context.Background(), plain.ID, map[string]any{"op": "page"}); !errors.Is(err, ErrNoPanel) {
 		t.Fatalf("expected ErrNoPanel, got %v", err)
 	}

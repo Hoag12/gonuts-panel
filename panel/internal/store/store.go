@@ -19,6 +19,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -609,6 +610,23 @@ func (s *Store) SetOnline(id int64, online bool, now time.Time) error {
 	if ms := now.UnixMilli(); ms > inst.LastSeen {
 		inst.LastSeen = ms
 	}
+	return s.persistLocked()
+}
+
+// SetCapabilities replaces the capability list reported by the client's most
+// recent authenticated hello. Replacing rather than merging makes both mod
+// upgrades and downgrades visible without requiring the installation to re-pair.
+func (s *Store) SetCapabilities(id int64, capabilities []string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inst, ok := s.data.Installations[installationKey(id)]
+	if !ok || inst == nil {
+		return ErrNotFound
+	}
+	if slices.Equal(inst.Capabilities, capabilities) {
+		return nil
+	}
+	inst.Capabilities = append([]string(nil), capabilities...)
 	return s.persistLocked()
 }
 

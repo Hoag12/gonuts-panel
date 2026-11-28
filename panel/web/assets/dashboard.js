@@ -23,7 +23,7 @@ async function api(path, opts = {}) {
   let data = null;
   try { data = await r.json(); } catch (e) {}
   if (r.ok) sessionStorage.removeItem('gonuts.csrf-reload');
-  if (!r.ok) throw new Error((data && data.message) || ('HTTP ' + r.status));
+  if (!r.ok) { const error = new Error((data && data.message) || ('HTTP ' + r.status)); error.status = r.status; throw error; }
   return data;
 }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -341,6 +341,7 @@ async function pollPricingSync(id, durationMs) {
       data = await api('/dashboard/api/sync/pricing/' + encodeURIComponent(id), { cache: 'no-store' });
       failures = 0;
     } catch (e) {
+      if (e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429) throw e;
       failures++;
       if (failures >= 5) throw e;
       $('hiveSyncResults').replaceChildren(el('div', 'muted', 'Connection interrupted; retrying (' + failures + '/4)…'));

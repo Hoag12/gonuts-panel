@@ -51,8 +51,10 @@ web panel cannot invoke pricing sync. Add hosted relay operations:
   returns `{ok,applied,note}`.
 
 The existing `pricing_sync` capability and the newer `pricing_scan` capability
-are both required. The mod still needs an updated jar, but the user performs no
-PC-panel or in-game action.
+are both required. Every authenticated hello replaces the stored capability
+list, so updating or downgrading the mod takes effect on reconnect without
+re-pairing. The mod still needs an updated jar, but the user performs no PC-panel
+or in-game action.
 
 ## Asynchronous panel operation
 
