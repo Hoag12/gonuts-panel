@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -54,6 +55,7 @@ func main() {
 	code := flag.String("code", "", "pairing code")
 	name := flag.String("name", "Mock bot", "client label")
 	profit1H := flag.Int64("profit1h", 19000, "reported 1-hour profit")
+	profitStep := flag.Int64("profit-step", 0, "profit increase after each telemetry frame")
 	flag.Parse()
 	if *code == "" {
 		log.Fatal("-code is required")
@@ -86,20 +88,29 @@ func main() {
 	}
 	defer conn.Close()
 	m := &mock{conn: conn}
+	var currentProfit atomic.Int64
+	currentProfit.Store(*profit1H)
+	publishTelemetry := func() error {
+		if err := m.write(telemetry(currentProfit.Load())); err != nil {
+			return err
+		}
+		currentProfit.Add(*profitStep)
+		return nil
+	}
 	if err := m.write(map[string]any{"type": "hello", "protocols": []int{1}, "build": "mock-1",
 		"name": *name, "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel", "pricing_sync"}}); err != nil {
 		log.Fatal(err)
 	}
 	// Send the first telemetry frame immediately; the dashboard should not
 	// wait for the ten-second ticker to show a live bot.
-	if err := m.write(telemetry(*profit1H)); err != nil {
+	if err := publishTelemetry(); err != nil {
 		log.Fatal(err)
 	}
 	go func() {
-		t := time.NewTicker(10 * time.Second)
+		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for range t.C {
-			_ = m.write(telemetry(*profit1H))
+			_ = publishTelemetry()
 		}
 	}()
 	for {
@@ -120,7 +131,7 @@ func main() {
 			id, _ := frame["id"].(string)
 			_ = m.write(map[string]any{"type": "ack", "id": id})
 			_ = m.write(map[string]any{"type": "result", "id": id, "status": "completed", "reason": ""})
-			_ = m.write(telemetry(*profit1H))
+			_ = publishTelemetry()
 		case "panel":
 			handlePanel(m, frame)
 		}
@@ -142,9 +153,11 @@ func handlePanel(m *mock, frame map[string]any) {
 		reply["contentType"] = "application/json"
 		reply["body"] = `{"ok":true}`
 	case "pricing_export":
+		log.Printf("pricing export requested")
 		reply["contentType"] = "application/json"
 		reply["body"] = `{"ok":true,"code":"DB1-TEST"}`
 	case "pricing_apply":
+		log.Printf("pricing apply requested")
 		reply["contentType"] = "application/json"
 		reply["body"] = `{"ok":true,"applied":3}`
 	case "act":

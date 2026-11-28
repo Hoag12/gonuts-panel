@@ -131,10 +131,12 @@ curl -s -b /tmp/jar -X DELETE -H "X-Gonuts-Csrf: $CSRF" -H "Origin: $BASE" \
 - **Commands** — `pause`, `resume`, `snapshot` are capability-gated; a rejected resume
   usually means the client has not joined the server yet (it answers `rejected` and the
   reason lands in `lastCommand`).
-- **Sync pricing** — in Hive view, one click copies pricing rules and manual prices from
-  the online account with the highest 1-hour profit to every other online account you
-  own. Offline clients and older mods without `pricing_sync` are skipped and shown in the
-  result list. Item filters, slot limits, credentials, and panel/hive identity are not copied.
+- **Sync pricing** — in Hive view, one click starts a 60-second scan of your
+  online accounts. The panel samples booked 1-hour profit every 5 seconds and
+  applies pricing rules only when one account shows sustained, non-spike-driven
+  growth. The winner's rules and manual prices are copied to every other eligible
+  online account you own. Weak, stale, estimated, or offline data is rejected or
+  skipped. Item filters, slot limits, credentials, and panel/hive identity are not copied.
 - **Rename / delete** — `/dashboard/api/installations/<id>/rename` and `DELETE`, both
   needing the CSRF header and a matching `Origin`.
 

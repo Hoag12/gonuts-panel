@@ -1,5 +1,9 @@
 # One-click pricing sync design
 
+> Superseded by `2026-11-29-pricing-sync-scan-design.md`: instant source
+> selection was replaced by a conservative 60-second scan and local PC-panel
+> exposure was removed.
+
 Date: 2026-11-28
 
 ## Goal
