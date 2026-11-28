@@ -1045,7 +1045,7 @@ func TestPanelRejectsMissingCapability(t *testing.T) {
 	if err := conn.ReadJSON(&welcome); err != nil {
 		t.Fatal(err)
 	}
-	_ = conn.Close()
+	defer conn.Close()
 	if _, err := r.hub.PanelRequest(context.Background(), plain.ID, map[string]any{"op": "page"}); !errors.Is(err, ErrNoPanel) {
 		t.Fatalf("expected ErrNoPanel, got %v", err)
 	}
