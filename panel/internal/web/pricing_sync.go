@@ -112,12 +112,16 @@ func hasPricingSyncCapability(inst *store.Installation) bool {
 	if inst == nil {
 		return false
 	}
+	sync, scan := false, false
 	for _, capability := range inst.Capabilities {
-		if capability == "pricing_sync" {
-			return true
+		switch capability {
+		case "pricing_sync":
+			sync = true
+		case "pricing_scan":
+			scan = true
 		}
 	}
-	return false
+	return sync && scan
 }
 
 type pricingSyncManager struct {
@@ -426,6 +430,13 @@ func (m *pricingSyncManager) finish(op *pricingSyncOperation, status, message st
 	op.UpdatedAt = op.FinishedAt
 	delete(m.active, op.owner)
 	m.mu.Unlock()
+	time.AfterFunc(m.cfg.OperationTTL, func() {
+		m.mu.Lock()
+		if current := m.ops[op.ID]; current == op && op.FinishedAt > 0 {
+			delete(m.ops, op.ID)
+		}
+		m.mu.Unlock()
+	})
 }
 
 // apiPricingSync starts a one-minute scan. The result is polled through the

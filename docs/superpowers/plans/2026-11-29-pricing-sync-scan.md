@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Production scan duration is 60 seconds with a 5-second sample interval.
-- Candidates require continuous presence, `pricing_sync`, telemetry age <=30 seconds, numeric `profit.h1`, and `profit.source == "booked"`.
+- Candidates require continuous presence, both `pricing_sync` and `pricing_scan`, telemetry age <=30 seconds, numeric `profit.h1`, and `profit.source == "booked"`.
 - Minimum eight valid samples spanning 50 seconds; positive net gain; at least 60% non-negative intervals; final-three median above first-three median; largest single gain <=80% of net gain.
 - No qualified winner means no export and no apply.
 - Only hosted relay operations `pricing_export` and `pricing_apply` may carry pricing payloads.
@@ -230,8 +230,8 @@ Expected: old instant wiring guard fails.
 
 - [ ] **Step 3: Implement polling UI**
 
-Enable the button only with at least two online `pricing_sync` accounts and no
-active operation. On click, POST once, store the operation ID, show a 60-second
+Enable the button only with at least two online accounts advertising both
+`pricing_sync` and `pricing_scan`, and no active operation. On click, POST once, store the operation ID, show a 60-second
 countdown/sample progress, and poll GET every second. Render scan delta and
 samples with the chosen source, then per-target outcomes. Prevent duplicate
 starts and restore the button after completion/failure.

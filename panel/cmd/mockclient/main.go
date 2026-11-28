@@ -61,7 +61,7 @@ func main() {
 		log.Fatal("-code is required")
 	}
 	body, _ := json.Marshal(map[string]any{"code": *code, "protocols": []int{1}, "name": *name,
-		"build": "mock-1", "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel", "pricing_sync"}})
+		"build": "mock-1", "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel", "pricing_sync", "pricing_scan"}})
 	resp, err := http.Post(*base+"/dashboard/api/pair/redeem", "application/json", bytes.NewReader(body))
 	if err != nil {
 		log.Fatal(err)
@@ -98,7 +98,7 @@ func main() {
 		return nil
 	}
 	if err := m.write(map[string]any{"type": "hello", "protocols": []int{1}, "build": "mock-1",
-		"name": *name, "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel", "pricing_sync"}}); err != nil {
+		"name": *name, "hive": "mock", "capabilities": []string{"pause", "resume", "snapshot", "panel", "pricing_sync", "pricing_scan"}}); err != nil {
 		log.Fatal(err)
 	}
 	// Send the first telemetry frame immediately; the dashboard should not

@@ -72,7 +72,7 @@ func TestValidPricingProfitRequiresFreshBookedOnlineData(t *testing.T) {
 	now := time.Now().UnixMilli()
 	profit := int64(123)
 	inst := &store.Installation{
-		ID: 1, Capabilities: []string{"pricing_sync"},
+		ID: 1, Capabilities: []string{"pricing_sync", "pricing_scan"},
 		Telemetry: &store.Telemetry{At: now - 5_000, Profit: &store.Interval{H1: &profit, Source: "booked"}},
 	}
 	if got, ok := validPricingProfit(inst, true, now, 30*time.Second); !ok || got != 123 {
@@ -105,6 +105,16 @@ func TestPricingSampleOffsetsProduceThirteenProductionSamples(t *testing.T) {
 	for i := 1; i < len(offsets); i++ {
 		if offsets[i]-offsets[i-1] != 5*time.Second {
 			t.Fatalf("sample spacing at %d = %v", i, offsets[i]-offsets[i-1])
+		}
+	}
+}
+
+func TestPricingScanSmallNonMultipleDeltaUsesExactSpikeThreshold(t *testing.T) {
+	now := time.Now().UnixMilli()
+	for _, delta := range []int64{2, 3, 4} {
+		values := []int64{100, 100, 100, 100, 100, 100, 100 + delta - 1, 100 + delta}
+		if winner, _ := evaluatePricingScan([]*pricingScanTrack{scanTrack(1, now, now+60_000, values...)}, 8, 50*time.Second); winner == nil {
+			t.Fatalf("valid small delta %d rejected", delta)
 		}
 	}
 }

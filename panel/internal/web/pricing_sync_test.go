@@ -207,12 +207,12 @@ func waitPricingStatus(t *testing.T, f *pricingSyncFixture, id, want string) *pr
 
 func TestPricingSyncScansBeforeChoosingSustainedGrowerAndApplying(t *testing.T) {
 	f := newPricingSyncFixture(t)
-	flat := addPricingClient(t, f.store, "u1", int64p(1000), []string{"panel", "pricing_sync"})
-	steady := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-	mid := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-	offline := addPricingClient(t, f.store, "u1", int64p(9000), []string{"panel", "pricing_sync"})
+	flat := addPricingClient(t, f.store, "u1", int64p(1000), []string{"panel", "pricing_sync", "pricing_scan"})
+	steady := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	mid := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	offline := addPricingClient(t, f.store, "u1", int64p(9000), []string{"panel", "pricing_sync", "pricing_scan"})
 	unsupported := addPricingClient(t, f.store, "u1", int64p(8000), []string{"panel"})
-	foreign := addPricingClient(t, f.store, "u2", int64p(9000), []string{"panel", "pricing_sync"})
+	foreign := addPricingClient(t, f.store, "u2", int64p(9000), []string{"panel", "pricing_sync", "pricing_scan"})
 	for _, id := range []int64{flat.ID, steady.ID, mid.ID, unsupported.ID, foreign.ID} {
 		f.relay.online[id] = true
 	}
@@ -305,8 +305,8 @@ func TestPricingSyncScansBeforeChoosingSustainedGrowerAndApplying(t *testing.T) 
 
 func TestPricingSyncAbortsWithoutApplyWhenNoAccountQualifies(t *testing.T) {
 	f := newPricingSyncFixture(t)
-	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-	second := addPricingClient(t, f.store, "u1", int64p(500), []string{"panel", "pricing_sync"})
+	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	second := addPricingClient(t, f.store, "u1", int64p(500), []string{"panel", "pricing_sync", "pricing_scan"})
 	f.relay.online[first.ID], f.relay.online[second.ID] = true, true
 	rec := f.post("")
 	if rec.Code != http.StatusAccepted {
@@ -354,7 +354,7 @@ func TestPricingSyncRequiresSessionCSRFAndOrigin(t *testing.T) {
 func TestPricingSyncCapsFanoutBeforeStarting(t *testing.T) {
 	f := newPricingSyncFixture(t)
 	for i := 0; i < 22; i++ {
-		inst := addPricingClient(t, f.store, "u1", int64p(int64(i+1)), []string{"panel", "pricing_sync"})
+		inst := addPricingClient(t, f.store, "u1", int64p(int64(i+1)), []string{"panel", "pricing_sync", "pricing_scan"})
 		f.relay.online[inst.ID] = true
 	}
 	if rec := f.post(""); rec.Code != http.StatusBadRequest {
@@ -367,8 +367,8 @@ func TestPricingSyncCapsFanoutBeforeStarting(t *testing.T) {
 
 func TestPricingSyncCommandBudgetIsChargedAfterScanBeforeRelay(t *testing.T) {
 	f := newPricingSyncFixture(t)
-	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-	second := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	second := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
 	f.relay.online[first.ID], f.relay.online[second.ID] = true, true
 	f.srv.CommandLimiter = newLimiter(1, 1)
 	rec := f.post("")
@@ -395,8 +395,8 @@ func TestPricingSyncCommandBudgetIsChargedAfterScanBeforeRelay(t *testing.T) {
 
 func TestPricingSyncStatusIsOwnerScoped(t *testing.T) {
 	f := newPricingSyncFixture(t)
-	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-	second := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	second := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
 	f.relay.online[first.ID], f.relay.online[second.ID] = true, true
 	rec := f.post("")
 	var started struct {
@@ -417,8 +417,8 @@ func TestPricingSyncStatusIsOwnerScoped(t *testing.T) {
 
 func TestPricingSyncExposesApplyingStateBeforeTargetDispatch(t *testing.T) {
 	f := newPricingSyncFixture(t)
-	source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-	target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
 	f.relay.online[source.ID], f.relay.online[target.ID] = true, true
 	exportEntered := make(chan struct{})
 	releaseExport := make(chan struct{})
@@ -461,8 +461,8 @@ func TestPricingSyncExposesApplyingStateBeforeTargetDispatch(t *testing.T) {
 
 func TestPricingSyncInvalidExportFailsWithoutApplying(t *testing.T) {
 	f := newPricingSyncFixture(t)
-	source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-	target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
 	f.relay.online[source.ID], f.relay.online[target.ID] = true, true
 	f.relay.panel = func(context.Context, int64, map[string]any) (*relay.PanelResult, error) {
 		return pricingPanelResponse(200, `{"ok":true,"code":""}`), nil
@@ -489,8 +489,8 @@ func TestPricingSyncInvalidExportFailsWithoutApplying(t *testing.T) {
 func TestPricingSyncTargetFailureAndPostScanOfflineAreReported(t *testing.T) {
 	for _, offline := range []bool{false, true} {
 		f := newPricingSyncFixture(t)
-		source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-		target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+		source := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+		target := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
 		f.relay.online[source.ID], f.relay.online[target.ID] = true, true
 		f.relay.panel = func(_ context.Context, id int64, frame map[string]any) (*relay.PanelResult, error) {
 			if frame["op"] == "pricing_export" {
@@ -531,8 +531,8 @@ func TestPricingSyncTargetFailureAndPostScanOfflineAreReported(t *testing.T) {
 func TestPricingSyncOperationExpiresAfterTTL(t *testing.T) {
 	f := newPricingSyncFixture(t)
 	f.srv.PricingSync.cfg.OperationTTL = 5 * time.Millisecond
-	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
-	second := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	first := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	second := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
 	f.relay.online[first.ID], f.relay.online[second.ID] = true, true
 	rec := f.post("")
 	var started struct {
@@ -546,9 +546,19 @@ func TestPricingSyncOperationExpiresAfterTTL(t *testing.T) {
 	}
 }
 
+func TestPricingSyncRequiresNewScanCapability(t *testing.T) {
+	f := newPricingSyncFixture(t)
+	legacy := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync"})
+	modern := addPricingClient(t, f.store, "u1", int64p(100), []string{"panel", "pricing_sync", "pricing_scan"})
+	f.relay.online[legacy.ID], f.relay.online[modern.ID] = true, true
+	if rec := f.post(""); rec.Code != http.StatusConflict {
+		t.Fatalf("legacy-only client should not satisfy scan eligibility: status=%d body=%s", rec.Code, rec.Body)
+	}
+}
+
 func TestPricingSyncStateIncludesCapabilitiesWithoutCredentialHash(t *testing.T) {
 	f := newPricingSyncFixture(t)
-	inst := addPricingClient(t, f.store, "u1", int64p(1), []string{"panel", "pricing_sync"})
+	inst := addPricingClient(t, f.store, "u1", int64p(1), []string{"panel", "pricing_sync", "pricing_scan"})
 	req := httptest.NewRequest("GET", "/dashboard/api/state", nil)
 	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: f.token})
 	rec := httptest.NewRecorder()
@@ -566,7 +576,8 @@ func TestPricingSyncStateIncludesCapabilitiesWithoutCredentialHash(t *testing.T)
 		t.Fatal(err)
 	}
 	if len(state.Installations) != 1 || state.Installations[0].ID != inst.ID ||
-		!strings.Contains(strings.Join(state.Installations[0].Capabilities, ","), "pricing_sync") {
+		!strings.Contains(strings.Join(state.Installations[0].Capabilities, ","), "pricing_sync") ||
+		!strings.Contains(strings.Join(state.Installations[0].Capabilities, ","), "pricing_scan") {
 		t.Fatalf("state=%s", rec.Body)
 	}
 	if strings.Contains(rec.Body.String(), "credentialHash") {

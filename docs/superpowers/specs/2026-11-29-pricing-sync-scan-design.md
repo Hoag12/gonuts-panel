@@ -12,7 +12,8 @@ acts as an invisible relay and exposes no local PC-panel pricing-sync action.
 
 - One web-panel click starts the scan; no confirmation or in-game action.
 - Scan for 60 seconds and sample every 5 seconds.
-- Consider only the signed-in user's installations that support `pricing_sync`.
+- Consider only the signed-in user's installations that support both
+  `pricing_sync` and the newer `pricing_scan` protocol capability.
 - Require fresh telemetry, continuous online presence, booked profit data, and
   at least eight valid samples before an account can win.
 - Measure profit growth during the scan, not the highest absolute 1-hour profit.
@@ -26,7 +27,7 @@ acts as an invisible relay and exposes no local PC-panel pricing-sync action.
 For each candidate, collect 13 samples (immediate plus 12 five-second ticks).
 A candidate is eligible only when:
 
-- It remains online and keeps `pricing_sync` for every sample.
+- It remains online and keeps both `pricing_sync` and `pricing_scan` for every sample.
 - Every sample has telemetry no older than 30 seconds.
 - Every sample has numeric `profit.h1` and `profit.source == "booked"`.
 - At least eight valid samples span at least 50 seconds.
@@ -49,8 +50,9 @@ web panel cannot invoke pricing sync. Add hosted relay operations:
   client thread, validates/applies through `SettingsCode.applyPricing()`, and
   returns `{ok,applied,note}`.
 
-The existing `pricing_sync` capability remains required. The mod still needs an
-updated jar, but the user performs no PC-panel or in-game action.
+The existing `pricing_sync` capability and the newer `pricing_scan` capability
+are both required. The mod still needs an updated jar, but the user performs no
+PC-panel or in-game action.
 
 ## Asynchronous panel operation
 
@@ -105,6 +107,6 @@ updated jar, but the user performs no PC-panel or in-game action.
 
 ## Rollout and rollback
 
-Deploy panel and mod together. Older mods lack `pricing_sync` and are skipped.
+Deploy panel and mod together. Older mods lack `pricing_scan` and are skipped.
 Reverting either side disables sync; already-applied pricing values remain
 ordinary persisted tuning values. No state migration is required.

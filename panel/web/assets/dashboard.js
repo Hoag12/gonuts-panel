@@ -226,7 +226,7 @@ function selectedInstallations(data) {
   return scope === 'all' ? all : all.filter(i => String(i.id) === String(scope));
 }
 function pricingEligible(installs) {
-  return installs.filter(i => i.online && i.capabilities?.includes('pricing_sync')).length >= 2;
+  return installs.filter(i => i.online && i.capabilities?.includes('pricing_sync') && i.capabilities?.includes('pricing_scan')).length >= 2;
 }
 function renderHive(data) {
   const all = data.installations || [];
@@ -334,8 +334,19 @@ function renderPricingResults(data) {
   box.hidden = false;
 }
 async function pollPricingSync(id, durationMs) {
+  let failures = 0;
   while (pricingSyncActive === id) {
-    const data = await api('/dashboard/api/sync/pricing/' + encodeURIComponent(id), { cache: 'no-store' });
+    let data;
+    try {
+      data = await api('/dashboard/api/sync/pricing/' + encodeURIComponent(id), { cache: 'no-store' });
+      failures = 0;
+    } catch (e) {
+      failures++;
+      if (failures >= 5) throw e;
+      $('hiveSyncResults').replaceChildren(el('div', 'muted', 'Connection interrupted; retrying (' + failures + '/4)…'));
+      await new Promise(resolve => setTimeout(resolve, 1000 * failures));
+      continue;
+    }
     const remaining = Math.max(0, Math.ceil(((durationMs || 60000) - (data.elapsedMs || 0)) / 1000));
     const button = $('hiveSyncPricing');
     const box = $('hiveSyncResults');

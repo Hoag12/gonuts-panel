@@ -104,7 +104,7 @@ CODE=$(curl -s -b /tmp/jar -X POST -H "X-Gonuts-Csrf: $CSRF" -H "Origin: $BASE" 
 curl -s -b /tmp/jar -X POST -H "Content-Type: application/json" \
   -H "X-Gonuts-Csrf: $CSRF" -H "Origin: $BASE" -H "Referer: $BASE/dashboard" \
   -d "{\"build\":\"0.1.3-swarm+26.2\",\"name\":\"Thaohg\",\"hive\":\"\",\"protocols\":[1],
-       \"capabilities\":[\"pause\",\"resume\",\"snapshot\",\"panel\",\"pricing_sync\",\"swarm_enable\",\"swarm_disable\",
+       \"capabilities\":[\"pause\",\"resume\",\"snapshot\",\"panel\",\"pricing_sync\",\"pricing_scan\",\"swarm_enable\",\"swarm_disable\",
                           \"swarm_rank\",\"swarm_staff\",\"read_savings\",\"data_use\",
                           \"settings_analysis\",\"diagnostic_history\"],
        \"code\":\"$CODE\"}" \

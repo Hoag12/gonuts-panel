@@ -20,7 +20,7 @@ func TestDashboardPricingSyncControlsArePresent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"function pricingEligible", "/dashboard/api/sync/pricing/", "pollPricingSync", "hiveSyncResults"} {
+	for _, want := range []string{"function pricingEligible", "pricing_scan", "/dashboard/api/sync/pricing/", "pollPricingSync", "hiveSyncResults"} {
 		if !strings.Contains(string(script), want) {
 			t.Errorf("dashboard.js lacks pricing scan wiring %q", want)
 		}

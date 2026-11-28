@@ -68,8 +68,9 @@ func evaluatePricingScan(tracks []*pricingScanTrack, minSamples int, minSpan tim
 			median3(values[0], values[1], values[2]) {
 			continue
 		}
-		// One interval may not explain more than 80% of the net gain.
-		if largestGain > delta/5*4 {
+		// One interval may not explain more than 80% of the net gain. Compute
+		// floor(4*delta/5) without overflowing or truncating the quotient first.
+		if largestGain > delta/5*4+(delta%5)*4/5 {
 			continue
 		}
 		candidate := &pricingScanWinner{
