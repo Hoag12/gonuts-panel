@@ -6,6 +6,7 @@ let scope = localStorage.getItem('gonuts.scope') || 'all';
 let maskNames = localStorage.getItem('gonuts.mask') === '1';
 let swarmData = null, swarmValidUntil = 0, swarmAt = 0;
 let swarmMode = localStorage.getItem('gonuts.swarmTab') === 'hive' ? 'hive' : 'rank';
+let pricingSyncActive = null;
 function displayName(inst, i) { return maskNames ? 'Account ' + (i + 1) : (inst.name || 'GoNuts client'); }
 
 async function api(path, opts = {}) {
@@ -224,10 +225,8 @@ function selectedInstallations(data) {
   const all = data.installations || [];
   return scope === 'all' ? all : all.filter(i => String(i.id) === String(scope));
 }
-function pricingSource(installs) {
-  return installs
-    .filter(i => i.online && i.telemetry?.profit?.h1 != null)
-    .sort((a, b) => b.telemetry.profit.h1 - a.telemetry.profit.h1 || a.id - b.id)[0] || null;
+function pricingEligible(installs) {
+  return installs.filter(i => i.online && i.capabilities?.includes('pricing_sync')).length >= 2;
 }
 function renderHive(data) {
   const all = data.installations || [];
@@ -261,9 +260,7 @@ function renderHive(data) {
   $('hivePause').disabled = !online.length;
   $('hiveResume').disabled = !online.length;
   $('hiveRefresh').disabled = !online.length;
-  const topPricing = pricingSource(all);
-  const pricingTargets = topPricing ? all.filter(i => i.online && i.id !== topPricing.id && i.capabilities?.includes('pricing_sync')) : [];
-  $('hiveSyncPricing').disabled = !topPricing || !topPricing.capabilities?.includes('pricing_sync') || !pricingTargets.length;
+  $('hiveSyncPricing').disabled = pricingSyncActive != null || !pricingEligible(all);
   $('hiveSyncPricing').onclick = syncPricing;
   $('hivePause').onclick = () => commandMany(online, 'pause');
   $('hiveResume').onclick = () => commandMany(online, 'resume');
@@ -323,7 +320,8 @@ function renderPricingResults(data) {
   const box = $('hiveSyncResults');
   box.replaceChildren();
   if (data.source) {
-    box.append(el('div', 'sync-result', 'Source: ' + pricingDisplayName(data.source) + ' · 1h profit ' + money(data.source.profit1h)));
+    const scan = data.scan ? ' · scan ' + money(data.scan.delta) + ' over ' + Math.round((data.durationMs || 60000) / 1000) + 's · ' + (data.scan.samples || 0) + ' samples' : '';
+    box.append(el('div', 'sync-result', 'Source: ' + pricingDisplayName(data.source) + scan));
   }
   for (const target of data.targets || []) {
     const row = el('div', 'sync-result ' + (target.status || 'failed'));
@@ -335,31 +333,58 @@ function renderPricingResults(data) {
   }
   box.hidden = false;
 }
+async function pollPricingSync(id, durationMs) {
+  while (pricingSyncActive === id) {
+    const data = await api('/dashboard/api/sync/pricing/' + encodeURIComponent(id), { cache: 'no-store' });
+    const remaining = Math.max(0, Math.ceil(((durationMs || 60000) - (data.elapsedMs || 0)) / 1000));
+    const button = $('hiveSyncPricing');
+    const box = $('hiveSyncResults');
+    if (data.status === 'scanning') {
+      button.textContent = 'Scanning 0:' + String(remaining).padStart(2, '0');
+      box.replaceChildren(el('div', 'muted', 'Scanning booked profit… ' + (data.samples || 0) + ' samples · ' + remaining + 's left'));
+      box.hidden = false;
+    } else if (data.status === 'applying') {
+      button.textContent = 'Applying…';
+      box.replaceChildren(el('div', 'muted', 'Winner selected; applying pricing rules…'));
+      box.hidden = false;
+    } else if (data.status === 'completed') {
+      renderPricingResults(data);
+      const applied = (data.targets || []).filter(i => i.status === 'applied').length;
+      const failed = (data.targets || []).filter(i => i.status === 'failed').length;
+      toast('Pricing synced to ' + applied + ' account' + (applied === 1 ? '' : 's') + (failed ? '; ' + failed + ' failed' : ''));
+      load();
+      return;
+    } else if (data.status === 'failed') {
+      box.replaceChildren(el('div', 'sync-result failed', data.message || 'Pricing scan failed'));
+      box.hidden = false;
+      toast(data.message || 'Pricing scan failed', true);
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
 async function syncPricing() {
+  if (pricingSyncActive != null) return;
   const all = current?.installations || [];
-  const source = pricingSource(all);
-  if (!source) { toast('No online account has 1-hour profit data', true); return; }
-  const targets = all.filter(i => i.online && i.id !== source.id && i.capabilities?.includes('pricing_sync'));
-  if (!targets.length) { toast('No other online account supports pricing sync', true); return; }
+  if (!pricingEligible(all)) { toast('At least two online accounts need pricing sync support', true); return; }
   const button = $('hiveSyncPricing');
-  button.disabled = true;
-  button.textContent = 'Syncing…';
   const box = $('hiveSyncResults');
-  box.replaceChildren(el('div', 'muted', 'Exporting and applying pricing rules…'));
+  button.disabled = true;
+  button.textContent = 'Starting…';
+  box.replaceChildren(el('div', 'muted', 'Starting the 60-second pricing scan…'));
   box.hidden = false;
   try {
-    const data = await api('/dashboard/api/sync/pricing', { method: 'POST', body: '{}' });
-    renderPricingResults(data);
-    const applied = (data.targets || []).filter(i => i.status === 'applied').length;
-    const failed = (data.targets || []).filter(i => i.status === 'failed').length;
-    toast('Pricing synced to ' + applied + ' account' + (applied === 1 ? '' : 's') + (failed ? '; ' + failed + ' failed' : ''));
-    load();
+    const started = await api('/dashboard/api/sync/pricing', { method: 'POST', body: '{}' });
+    pricingSyncActive = started.id;
+    button.textContent = 'Scanning 1:00';
+    await pollPricingSync(started.id, started.durationMs || 60000);
   } catch (e) {
     box.replaceChildren(el('div', 'sync-result failed', e.message));
     toast(e.message, true);
   } finally {
+    pricingSyncActive = null;
     button.textContent = 'Sync pricing';
-    button.disabled = false;
+    button.disabled = !pricingEligible(current?.installations || []);
   }
 }
 function command(id, cmd) {

@@ -20,10 +20,13 @@ func TestDashboardPricingSyncControlsArePresent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"function pricingSource", "/dashboard/api/sync/pricing", "hiveSyncResults"} {
+	for _, want := range []string{"function pricingEligible", "/dashboard/api/sync/pricing/", "pollPricingSync", "hiveSyncResults"} {
 		if !strings.Contains(string(script), want) {
-			t.Errorf("dashboard.js lacks pricing sync wiring %q", want)
+			t.Errorf("dashboard.js lacks pricing scan wiring %q", want)
 		}
+	}
+	if strings.Contains(string(script), "function pricingSource") {
+		t.Error("dashboard.js still uses the removed instant source picker")
 	}
 }
 
