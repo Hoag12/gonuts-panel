@@ -41,6 +41,11 @@ if [ "$resolved_version" != "$pinned_version" ]; then
   exit 1
 fi
 
+# The harness scripts carry shell-level checks of their own: the saved-port
+# parser and the supervisor's exit-status policy run without starting the
+# server or opening a port, so the lifecycle rules are gated with the Rust code.
+bash "$root/scripts/test-harness.sh"
+
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
