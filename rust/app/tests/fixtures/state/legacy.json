@@ -1,0 +1,49 @@
+{
+  "users": {
+    "local": {
+      "id": "local",
+      "username": "local",
+      "globalName": "Legacy Operator",
+      "createdAt": 1735689600000
+    }
+  },
+  "sessions": {},
+  "codes": {},
+  "installations": {
+    "1": {
+      "id": 1,
+      "discordId": "local",
+      "name": "Legacy Client",
+      "build": "1.0.0",
+      "hive": "LegacyHive",
+      "capabilities": [
+        "panel"
+      ],
+      "credentialHash": "aa64928113d1a45b821314f778e5981cd7349ea204ff5e106e81abe96fa6e78a",
+      "createdAt": 1735689600000,
+      "lastSeen": 1735776000000,
+      "telemetry": {
+        "at": 1735776000000,
+        "state": "IDLE",
+        "detail": "",
+        "account": "Legacy Operator",
+        "listed": 3,
+        "slots": 8,
+        "bank": 0,
+        "trades": 10,
+        "profit": {
+          "h1": 0,
+          "h24": 250,
+          "source": "estimated"
+        },
+        "build": "1.0.0",
+        "lastAction": "",
+        "lastActionAt": 0,
+        "mascotFace": "wink"
+      },
+      "online": false
+    }
+  },
+  "commands": {},
+  "nextInstallationId": 2
+}
