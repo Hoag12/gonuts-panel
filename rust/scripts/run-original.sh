@@ -18,7 +18,7 @@
 #   GONUTS_DATA_DIR            explicit state directory; defaults to the copied
 #                              fixture in rust/app-cases/fixtures/panel-data, or a new
 #                              .local-panel-data-* directory
-#   GONUTS_GO_BIN              Go executable; .tools/go/bin/go.exe otherwise
+#   GONUTS_GO_BIN              explicit go1.27.3 binary; .tools/go/bin/go.exe otherwise
 #   GONUTS_LOCAL_PASSWORD      test password for /auth/local; fixed default
 set -euo pipefail
 
@@ -41,9 +41,20 @@ git_panel() {
 }
 
 go_bin="${GONUTS_GO_BIN:-$root/.tools/go/bin/go.exe}"
-if [ ! -x "$go_bin" ]; then
-  go_bin="go"
+if [ ! -f "$go_bin" ]; then
+  echo "run-original: Go 1.27.3 is required at $go_bin, but it does not exist" >&2
+  echo "run-original: install the local toolchain (see .tools/setup-toolchains.sh) or set GONUTS_GO_BIN explicitly" >&2
+  exit 1
 fi
+go_version="$("$go_bin" version 2>/dev/null || true)"
+case "$go_version" in
+  *"go1.27.3 "* | *"go1.27.3") ;;
+  *)
+    echo "run-original: $go_bin reports '${go_version:-no version output}', but the recording baseline requires go1.27.3" >&2
+    echo "run-original: refusing to run; the harness never falls back to an unpinned Go from PATH" >&2
+    exit 1
+    ;;
+esac
 
 port="${PORT:-${GONUTS_PORT:-18888}}"
 
@@ -99,18 +110,25 @@ fi
 # there so the known session, pairing code, and credential hashes are what the
 # recorded requests exercise. Every other invocation gets its own throwaway
 # copy, so the committed fixture is never mutated.
+cleanup_dir=""
+cleanup() {
+  if [ -n "$cleanup_dir" ]; then
+    rm -rf "$cleanup_dir"
+  fi
+}
+trap cleanup EXIT
+
 if [ -n "${GONUTS_DATA_DIR:-}" ]; then
   data_dir="$GONUTS_DATA_DIR"
 elif [ -f "$PWD/rust/app-cases/fixtures/panel-data/state.json" ] &&
   [ "$(cd "$PWD" && pwd -P)" != "$(cd "$root" && pwd -P)" ]; then
   data_dir="$(win_path "$PWD/rust/app-cases/fixtures/panel-data")"
 else
-  data_dir_posix="$(mktemp -d "$root/.local-panel-data-XXXXXX")"
-  trap 'rm -rf "$data_dir_posix"' EXIT
+  cleanup_dir="$(mktemp -d "$root/.local-panel-data-XXXXXX")"
   if [ -f "$root/rust/app-cases/fixtures/panel-data/state.json" ]; then
-    cp -R "$root/rust/app-cases/fixtures/panel-data/." "$data_dir_posix/"
+    cp -R "$root/rust/app-cases/fixtures/panel-data/." "$cleanup_dir/"
   fi
-  data_dir="$(win_path "$data_dir_posix")"
+  data_dir="$(win_path "$cleanup_dir")"
 fi
 
 export GONUTS_ADDR="127.0.0.1:$port"
@@ -133,4 +151,39 @@ mkdir -p "$bin_dir"
 # -buildvcs=false keeps the build working on checkouts whose git ownership does
 # not match the current user (the recording harness never needs the stamp).
 (cd "$src_dir/panel" && "$go_bin" build -buildvcs=false -o "$server_bin" ./cmd/gonuts-panel)
-exec "$server_bin"
+
+# Run the server as a child instead of exec: the EXIT trap above removes the
+# throwaway .local-panel-data-* directory, which exec would skip. Forward
+# termination signals so the harness can stop the server, then wait and pass
+# the server's own exit status through.
+"$server_bin" &
+server_pid=$!
+# MSYS/Git-Bash kill cannot signal a native Windows binary ("No such process"),
+# so Windows falls back to taskkill; elsewhere SIGTERM/SIGINT is enough.
+forward() {
+  if kill "-$1" "$server_pid" 2>/dev/null; then
+    return 0
+  fi
+  case "$(uname -s)" in
+    MINGW* | MSYS* | CYGWIN*)
+      taskkill //F //PID "$server_pid" >/dev/null 2>&1 || true
+      ;;
+  esac
+}
+interrupted=""
+trap 'interrupted=1; forward TERM' TERM
+trap 'interrupted=1; forward INT' INT
+trap 'interrupted=1; forward HUP' HUP
+status=0
+while :; do
+  interrupted=""
+  wait "$server_pid" || status=$?
+  if [ -n "$interrupted" ]; then
+    # A trapped signal interrupted wait (status 128+); the server is still
+    # shutting down, so wait again for its real exit status.
+    continue
+  fi
+  break
+done
+trap - TERM INT HUP
+exit "$status"

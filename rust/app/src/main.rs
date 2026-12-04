@@ -12,10 +12,9 @@ use serde_json::{Value, json};
 /// Environment variable naming the listen address, matching the Go panel.
 const ADDR_ENV: &str = "GONUTS_ADDR";
 
-/// Default listen address. The Go panel defaults to `:8080`; the skeleton
-/// binds loopback until the configuration module owns that exact behavior, so
-/// a stray start never exposes the port on every interface.
-const DEFAULT_ADDR: &str = "127.0.0.1:8080";
+/// Default listen address, exactly the Go configuration default (`:8080`).
+/// An empty host binds every interface, as the Go `net/http` server does.
+const DEFAULT_ADDR: &str = ":8080";
 
 fn router() -> Router {
     Router::new().route("/healthz", get(healthz))
@@ -35,10 +34,20 @@ fn bind_addr(value: Option<&str>) -> String {
     }
 }
 
+/// Turns a Go-style `:port` address into the `ip:port` form `TcpListener`
+/// accepts. `:8080` means "every interface" to Go, which is `0.0.0.0:8080`
+/// for a socket bind; any other address passes through unchanged.
+fn listen_target(addr: &str) -> String {
+    match addr.strip_prefix(':') {
+        Some(port) => format!("0.0.0.0:{port}"),
+        None => addr.to_owned(),
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = bind_addr(std::env::var(ADDR_ENV).ok().as_deref());
-    let listener = tokio::net::TcpListener::bind(&addr).await?;
+    let listener = tokio::net::TcpListener::bind(listen_target(&addr)).await?;
     eprintln!("gonuts-panel listening on {addr}");
     axum::serve(listener, router())
         .with_graceful_shutdown(shutdown_signal())
@@ -115,8 +124,16 @@ mod tests {
     }
 
     #[test]
-    fn bind_addr_defaults_to_loopback() {
-        assert_eq!(bind_addr(None), DEFAULT_ADDR);
-        assert_eq!(bind_addr(Some("   ")), DEFAULT_ADDR);
+    fn bind_addr_defaults_to_the_go_config_default() {
+        assert_eq!(bind_addr(None), ":8080");
+        assert_eq!(bind_addr(Some("   ")), ":8080");
+        assert_eq!(bind_addr(Some(":9000")), ":9000");
+    }
+
+    #[test]
+    fn listen_target_expands_a_port_only_address() {
+        assert_eq!(listen_target(":8080"), "0.0.0.0:8080");
+        assert_eq!(listen_target("127.0.0.1:18888"), "127.0.0.1:18888");
+        assert_eq!(listen_target("[::]:8080"), "[::]:8080");
     }
 }

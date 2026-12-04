@@ -15,6 +15,16 @@ combined="rust/app-cases/.combined-inputs.jsonl"
 trap 'rm -f "$combined"' EXIT
 cat rust/app-cases/inputs/*.jsonl >"$combined"
 
+# The recording port lives only in rust/app-cases/rust-anything.json: replay
+# starts the original on that saved port, so recording on anything else would
+# make Origin, Host, and pairing URLs differ from the recorded cases.
+config="rust/app-cases/rust-anything.json"
+port="$(sed -n 's/^[[:space:]]*"port":[[:space:]]*\([0-9][0-9]*\).*$/\1/p' "$config" | head -n 1)"
+if [ -z "$port" ]; then
+  echo "record-cases: no http.port in $config; recording and replay must share one saved port" >&2
+  exit 1
+fi
+
 # `062-pair-code-create` and `091-community-history` contain now-derived unix
 # milliseconds. The built-in `timestamps` normalizer only matches date strings,
 # so normalize the integer values themselves. The pattern covers the 2025-01-09
@@ -23,7 +33,7 @@ cat rust/app-cases/inputs/*.jsonl >"$combined"
 # otherwise drops next to a value that differs between the two runs.
 rust-anything app record . \
   --http \
-  --port 18888 \
+  --port "$port" \
   --fresh rust/app-cases/fixtures/panel-data \
   --ready "GET /healthz" \
   --no-traps \

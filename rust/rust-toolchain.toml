@@ -1,7 +1,11 @@
 [toolchain]
-# The repository-local toolchain installed under .tools/ by the migration
-# setup. rustc reports 1.100.1 (20ddd0171 2026-11-25) for this channel; the
-# exact release is recorded here because naming a precise version would make
-# rustup download a second toolchain instead of using the installed one.
-channel = "stable"
+# Pin the exact compiler the baseline was recorded with instead of the moving
+# `stable` channel. rustup resolves the host triple of this machine and CI
+# (x86_64-pc-windows-gnu here, x86_64-unknown-linux-gnu or similar elsewhere),
+# so the pin never forces a foreign toolchain. The required gates are
+# components of this toolchain, not extra downloads:
+#   rustup toolchain install 1.100.1-x86_64-pc-windows-gnu \
+#     --component rustfmt --component clippy
+channel = "1.100.1"
 profile = "minimal"
+components = ["rustfmt", "clippy"]
