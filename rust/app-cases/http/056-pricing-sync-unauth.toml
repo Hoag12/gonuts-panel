@@ -1,0 +1,16 @@
+[request]
+method = "POST"
+path = "/dashboard/api/sync/pricing"
+
+[response]
+status = 401
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-security-policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+content-type = "application/json"
+permissions-policy = "camera=(), microphone=(), geolocation=()"
+referrer-policy = "no-referrer"
+x-content-type-options = "nosniff"
+x-frame-options = "DENY"

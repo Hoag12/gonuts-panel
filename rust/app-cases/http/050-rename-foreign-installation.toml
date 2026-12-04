@@ -1,0 +1,22 @@
+[request]
+method = "POST"
+path = "/dashboard/api/installations/3/rename"
+body = '{"name":"Renamed Client"}'
+
+[request.headers]
+Content-Type = "application/json"
+Cookie = "gonuts_session=task1-session-token-0000000000000000000000"
+Origin = "http://127.0.0.1:18888"
+X-Gonuts-Csrf = "task1-csrf-token-0000000000000000000000"
+
+[response]
+status = 404
+optional_headers = []
+
+[response.headers]
+content-security-policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+content-type = "application/json"
+permissions-policy = "camera=(), microphone=(), geolocation=()"
+referrer-policy = "no-referrer"
+x-content-type-options = "nosniff"
+x-frame-options = "DENY"

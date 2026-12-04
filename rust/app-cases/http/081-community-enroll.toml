@@ -1,0 +1,21 @@
+[request]
+method = "POST"
+path = "/community/v1/enroll"
+body = '{"schema":1,"build":"1.2.3","consent":"share-observations-v1","observerAccounts":["HiveOne"]}'
+
+[request.headers]
+Authorization = "Bearer gni1_task1credential0000000000000000000000"
+Content-Type = "application/json"
+
+[response]
+status = 201
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-security-policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+content-type = "application/json"
+permissions-policy = "camera=(), microphone=(), geolocation=()"
+referrer-policy = "no-referrer"
+x-content-type-options = "nosniff"
+x-frame-options = "DENY"

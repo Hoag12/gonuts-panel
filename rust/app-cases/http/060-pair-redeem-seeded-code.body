@@ -1,0 +1,1 @@
+{"checkUrl":"http://127.0.0.1:18888/dashboard/api/client/check","credential":"gni1_[..]","heartbeatSeconds":20,"installationId":4,"maxMessageBytes":32768,"name":"Task 1 Client","protocol":1,"telemetryMinIntervalMs":1000,"wsUrl":"ws://127.0.0.1:18888/dashboard/ws/client"}

@@ -1,0 +1,10 @@
+{"name":"030-state-unauth","method":"GET","path":"/dashboard/api/state"}
+{"name":"031-swarm-rank-unauth","method":"GET","path":"/dashboard/api/swarm"}
+{"name":"032-pair-code-unauth","method":"POST","path":"/dashboard/api/pair/code"}
+{"name":"033-check-unauth","method":"POST","path":"/dashboard/api/client/check"}
+{"name":"034-check-invalid","method":"POST","path":"/dashboard/api/client/check","headers":{"Authorization":"Bearer not-a-real-credential"}}
+{"name":"035-check-valid","method":"POST","path":"/dashboard/api/client/check","headers":{"Authorization":"Bearer gni1_task1credential0000000000000000000000"}}
+{"name":"036-community-me-invalid","method":"GET","path":"/community/v1/me","headers":{"Authorization":"Bearer gnc1_0000000001-not-a-real-signature-000000000000"}}
+{"name":"037-community-enroll-unauth","method":"POST","path":"/community/v1/enroll","headers":{"Content-Type":"application/json"},"body":"{\"schema\":1,\"build\":\"1.2.3\",\"consent\":\"share-observations-v1\",\"observerAccounts\":[\"HiveOne\"]}"}
+{"name":"038-community-market-unauth","method":"GET","path":"/community/v1/market/minecraft:diamond%7C1"}
+{"name":"039-dashboard-subpath-get-redirect","method":"GET","path":"/dashboard/api/client/check"}

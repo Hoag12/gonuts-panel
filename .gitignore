@@ -14,3 +14,9 @@ dist/
 panel/dist/
 
 .local-panel-data*/
+
+rust/target/
+rust/app-cases/.combined-inputs.jsonl
+rust/app-cases/replay-report.md
+rust/app-cases/drift-report.md
+rust/app-cases/shadow/

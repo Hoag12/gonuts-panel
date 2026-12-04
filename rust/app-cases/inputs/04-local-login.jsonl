@@ -1,0 +1,4 @@
+{"name":"070-auth-dev","method":"GET","path":"/auth/dev?user=TaskOne"}
+{"name":"071-auth-local-wrong-password","method":"POST","path":"/auth/local","headers":{"Origin":"http://127.0.0.1:18888","Content-Type":"application/x-www-form-urlencoded"},"body":"password=wrong-password&remember=1"}
+{"name":"072-auth-local-wrong-password-referer","method":"POST","path":"/auth/local","headers":{"Referer":"http://127.0.0.1:18888/dashboard","Content-Type":"application/x-www-form-urlencoded"},"body":"password=wrong-password"}
+{"name":"073-auth-local-success","method":"POST","path":"/auth/local","headers":{"Origin":"http://127.0.0.1:18888","Content-Type":"application/x-www-form-urlencoded"},"body":"password=gonuts-local-test&remember=1"}

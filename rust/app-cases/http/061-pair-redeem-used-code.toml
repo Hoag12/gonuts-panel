@@ -1,0 +1,20 @@
+[request]
+method = "POST"
+path = "/dashboard/api/pair/redeem"
+body = '{"code":"ABCD-EFGH","protocols":[1],"name":"Task 1 Client","build":"1.2.3","hive":"TaskHive","capabilities":["panel"]}'
+
+[request.headers]
+Content-Type = "application/json"
+
+[response]
+status = 409
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-security-policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+content-type = "application/json"
+permissions-policy = "camera=(), microphone=(), geolocation=()"
+referrer-policy = "no-referrer"
+x-content-type-options = "nosniff"
+x-frame-options = "DENY"

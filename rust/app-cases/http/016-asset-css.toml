@@ -1,0 +1,17 @@
+[request]
+method = "GET"
+path = "/assets/dashboard.css"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+accept-ranges = "bytes"
+cache-control = "public, max-age=3600"
+content-security-policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+content-type = "text/css; charset=utf-8"
+permissions-policy = "camera=(), microphone=(), geolocation=()"
+referrer-policy = "no-referrer"
+x-content-type-options = "nosniff"
+x-frame-options = "DENY"

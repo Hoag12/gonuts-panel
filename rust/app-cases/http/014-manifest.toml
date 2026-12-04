@@ -1,0 +1,16 @@
+[request]
+method = "GET"
+path = "/manifest.json"
+
+[response]
+status = 200
+optional_headers = []
+
+[response.headers]
+cache-control = "public, max-age=300"
+content-security-policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+content-type = "application/manifest+json; charset=utf-8"
+permissions-policy = "camera=(), microphone=(), geolocation=()"
+referrer-policy = "no-referrer"
+x-content-type-options = "nosniff"
+x-frame-options = "DENY"

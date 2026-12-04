@@ -1,0 +1,87 @@
+{
+  "users": {
+    "local": {
+      "id": "local",
+      "username": "local",
+      "globalName": "Local Operator",
+      "createdAt": 1735689600000
+    },
+    "other": {
+      "id": "other",
+      "username": "other",
+      "createdAt": 1735689600000
+    }
+  },
+  "sessions": {
+    "da6ed58827fb8ecd620f06f7a3d62756322348a72cc6911b5969f8fdf461d863": {
+      "discordId": "local",
+      "csrf": "task1-csrf-token-0000000000000000000000",
+      "createdAt": 1735689600000,
+      "expiresAt": 4102444800000
+    }
+  },
+  "codes": {
+    "9ac2197d9258257b1ae8463e4214e4cd0a578bc1517f2415928b91be4283fc48": {
+      "discordId": "local",
+      "createdAt": 1767225600000,
+      "expiresAt": 4102444800000,
+      "attempts": 0
+    }
+  },
+  "installations": {
+    "1": {
+      "id": 1,
+      "discordId": "local",
+      "name": "Test Client",
+      "build": "1.2.3",
+      "hive": "TestHive",
+      "capabilities": [
+        "panel",
+        "pricing_scan",
+        "pricing_sync"
+      ],
+      "credentialHash": "0b64928113d1a45b821314f778e5981cd7349ea204ff5e106e81abe96fa6e78a",
+      "createdAt": 1735689600000,
+      "lastSeen": 1735776000000,
+      "online": false
+    },
+    "2": {
+      "id": 2,
+      "discordId": "local",
+      "name": "Second Client",
+      "build": "1.2.3",
+      "hive": "SecondHive",
+      "capabilities": [
+        "panel"
+      ],
+      "credentialHash": "e99270b39b433709d0bd3216342242c2f5d63eb877014cc26f34383e908f7feb",
+      "createdAt": 1735689600000,
+      "lastSeen": 1735776000000,
+      "online": false
+    },
+    "3": {
+      "id": 3,
+      "discordId": "other",
+      "name": "Foreign Client",
+      "build": "1.2.3",
+      "hive": "",
+      "capabilities": [],
+      "credentialHash": "f4b2d5c8152d5efdb517015242af1a2d49b1572923ca9e5d958be7985964811c",
+      "createdAt": 1735689600000,
+      "lastSeen": 1735776000000,
+      "online": false
+    }
+  },
+  "commands": {
+    "cmd_task1_0001": {
+      "id": "cmd_task1_0001",
+      "installationId": 1,
+      "discordId": "local",
+      "command": "pause",
+      "createdAt": 4102444800000,
+      "expiresAt": 4102444830000,
+      "state": "delivered"
+    }
+  },
+  "nextInstallationId": 4
+}

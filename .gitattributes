@@ -1,2 +1,13 @@
 # Shell scripts must keep LF endings so they run on Linux and in the container.
 *.sh text eol=lf
+
+# Recorded HTTP cases are byte-exact evidence: response bodies include binary
+# assets, so they are stored as-is and never EOL-converted. The request files
+# and the state fixture are text and stay LF everywhere.
+rust/app-cases/http/*.body -text
+rust/app-cases/http/*.toml text eol=lf
+rust/app-cases/http/files/** -text
+rust/app-cases/inputs/*.jsonl text eol=lf
+rust/app-cases/rust-anything.json text eol=lf
+rust/app-cases/fixtures/**/state.json text eol=lf
+rust/app-cases/fixtures/**/swarm.key -text

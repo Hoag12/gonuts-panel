@@ -1,0 +1,14 @@
+{"name":"010-health","method":"GET","path":"/healthz"}
+{"name":"011-root-redirect","method":"GET","path":"/"}
+{"name":"012-dashboard-slash-redirect","method":"GET","path":"/dashboard/"}
+{"name":"013-logout-get-redirect","method":"GET","path":"/auth/logout"}
+{"name":"014-manifest","method":"GET","path":"/manifest.json"}
+{"name":"015-not-found","method":"GET","path":"/nope"}
+{"name":"016-asset-css","method":"GET","path":"/assets/dashboard.css"}
+{"name":"017-asset-js-versioned","method":"GET","path":"/assets/dashboard.js?v=dev"}
+{"name":"018-asset-font","method":"GET","path":"/assets/monocraft-subset.woff2"}
+{"name":"019-asset-missing","method":"GET","path":"/assets/nope.css"}
+{"name":"020-login-page","method":"GET","path":"/dashboard"}
+{"name":"021-auth-login-disabled","method":"GET","path":"/auth/login"}
+{"name":"022-auth-callback-disabled","method":"GET","path":"/auth/callback"}
+{"name":"023-sse-unauth","method":"GET","path":"/dashboard/events"}

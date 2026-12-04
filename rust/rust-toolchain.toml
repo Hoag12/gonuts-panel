@@ -1,0 +1,7 @@
+[toolchain]
+# The repository-local toolchain installed under .tools/ by the migration
+# setup. rustc reports 1.100.1 (20ddd0171 2026-11-25) for this channel; the
+# exact release is recorded here because naming a precise version would make
+# rustup download a second toolchain instead of using the installed one.
+channel = "stable"
+profile = "minimal"

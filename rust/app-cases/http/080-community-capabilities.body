@@ -1,0 +1,1 @@
+{"enabled":true,"networkScopes":["net-donut"],"regionField":"region","regionQueryParameter":"region","schemas":[1],"types":["sale","ask","price_level","order_level","order","follow_trade","payment"]}

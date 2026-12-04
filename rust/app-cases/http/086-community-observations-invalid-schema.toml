@@ -1,0 +1,21 @@
+[request]
+method = "POST"
+path = "/community/v1/observations"
+body = '{"schema":2,"records":[]}'
+
+[request.headers]
+Authorization = "Bearer gnc1_0000000001-HfR1U8GEH88M9H9A8Iaji97CFnp-Jy2_"
+Content-Type = "application/json"
+
+[response]
+status = 400
+optional_headers = []
+
+[response.headers]
+cache-control = "no-store"
+content-security-policy = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+content-type = "application/json"
+permissions-policy = "camera=(), microphone=(), geolocation=()"
+referrer-policy = "no-referrer"
+x-content-type-options = "nosniff"
+x-frame-options = "DENY"
