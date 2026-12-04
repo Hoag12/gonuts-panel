@@ -6,3 +6,14 @@ members = ["app"]
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+# The PBKDF2 tests derive 600k-round hashes; an unoptimised SHA-256 makes that
+# take minutes. Optimising only dependencies keeps fast debug builds for the
+# panel crates while the crypto library runs at its real speed. Generic
+# instantiations land in the test crate itself, so the test profile is
+# optimised as well; `cargo run` keeps a fast unoptimised dev build.
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.test]
+opt-level = 2

@@ -1,0 +1,6 @@
+# Encoded password hashes produced by the Go panel's crypto/pbkdf2 with fixed
+# salts, so the Rust port is pinned to the Go encoding and not just to itself.
+# Fields: password<TAB>iterations<TAB>encoded hash. UTF-8 password bytes count.
+correct horse battery	1000	pbkdf2-sha256$1000$MDEyMzQ1Njc4OWFiY2RlZg$BVALGMmC/K/8ELErc5VgJxyPFApArIZRCQsqjEgZWJ4
+s3cret pass	4096	pbkdf2-sha256$4096$ZmVkY2JhOTg3NjU0MzIxMA$/XS4sck2d7AN3+fgxRTGZyKURme+Xpm1tZAYgDUCV0Q
+unicode pässword	600000	pbkdf2-sha256$600000$c3dhcm0ta2V5LWZpeHR1cg$7m0qXr/wZe0UoVkdr24u0K5Vj2rxFoZvtQu2h69q2dw
