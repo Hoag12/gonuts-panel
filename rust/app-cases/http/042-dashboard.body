@@ -307,6 +307,6 @@ form { margin:0; }
 <div id="toast" class="toast" hidden></div>
 <button class="refresh-fab" id="refreshFab" type="button" aria-label="Refresh dashboard">&#8635;</button>
 <script type="application/json" id="initial-state">{"csrf":"task1-csrf-token-0000000000000000000000","hives":[{"count":1,"name":"SecondHive"},{"count":1,"name":"TestHive"}],"installations":[{"build":"1.2.3","capabilities":["panel","pricing_scan","pricing_sync"],"hive":"TestHive","id":1,"lastCommand":{"command":"pause","createdAt":4102444800000,"expiresAt":4102444830000,"id":"cmd_task1_0001","reason":"","state":"delivered"},"lastSeen":1735776000000,"name":"Test Client","online":false,"telemetry":null},{"build":"1.2.3","capabilities":["panel"],"hive":"SecondHive","id":2,"lastCommand":null,"lastSeen":1735776000000,"name":"Second Client","online":false,"telemetry":null}],"now":[..],"user":{"avatar":"","createdAt":1735689600000,"globalName":"Local Operator","id":"local","username":"local"}}</script>
-<script src="/assets/dashboard.js?v=0be46519aab528b3"></script>
+<script src="/assets/dashboard.js?v=bda4bf2a6883acef"></script>
 </body>
 </html>

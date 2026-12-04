@@ -7,6 +7,12 @@
 # and a copy of the `--fresh` snapshot, so this script always points the Go
 # server at an isolated state directory. It never reads production data.
 #
+# The Go binary is built from an LF-clean export of the tracked `panel/` tree,
+# never from this checkout's working tree: a Windows `core.autocrlf=true`
+# checkout rewrites the embedded HTML/CSS/JS to CRLF, while the deployment
+# target is Linux/LF. `git archive` with EOL conversion disabled writes the
+# canonical blobs, and the export is cached under the ignored `.tools/` folder.
+#
 # Environment:
 #   PORT                       listen port (rust-anything sets it); 18888 otherwise
 #   GONUTS_DATA_DIR            explicit state directory; defaults to the copied
@@ -28,6 +34,12 @@ win_path() {
   fi
 }
 
+# The checkout's git ownership does not match the current user, so every git
+# invocation allows this working tree explicitly instead of changing config.
+git_panel() {
+  git -c safe.directory="$root" -C "$root" "$@"
+}
+
 go_bin="${GONUTS_GO_BIN:-$root/.tools/go/bin/go.exe}"
 if [ ! -x "$go_bin" ]; then
   go_bin="go"
@@ -40,6 +52,47 @@ server_bin="$bin_dir/gonuts-panel"
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) server_bin="$server_bin.exe" ;;
 esac
+
+# Build the original from an export of the committed `panel/` tree. The EOL
+# overrides keep `git archive` from applying this machine's `core.autocrlf`;
+# the archived blobs are LF, which is what a Linux checkout serves.
+commit="$(git_panel rev-parse HEAD)"
+export_root="$root/.tools"
+src_dir="$export_root/original-panel-src-$commit"
+if [ ! -f "$src_dir/.ready" ]; then
+  mkdir -p "$export_root"
+  tmp_dir="$(mktemp -d "$export_root/original-panel-tmp-XXXXXX")"
+  trap 'rm -rf "$tmp_dir"' EXIT
+  git_panel -c core.autocrlf=false -c core.eol=lf archive HEAD panel |
+    tar -x -C "$tmp_dir"
+  # A CRLF export would silently re-record CRLF bodies; fail before building.
+  # (tr, not grep: this PATH's BusyBox and MSYS text mode both hide a lone CR.)
+  crlf_files="$(find "$tmp_dir/panel/web" -type f \
+    \( -name '*.html' -o -name '*.css' -o -name '*.js' -o -name '*.json' \) \
+    -print | while IFS= read -r f; do
+    if [ -n "$(tr -cd '\r' <"$f")" ]; then printf '%s\n' "$f"; fi
+  done)"
+  if [ -n "$crlf_files" ]; then
+    echo "run-original: the panel export under $tmp_dir contains CRLF:" >&2
+    printf '%s\n' "$crlf_files" >&2
+    exit 1
+  fi
+  touch "$tmp_dir/.ready"
+  # Drop a leftover from an interrupted export, then publish the new one.
+  if [ -d "$src_dir" ] && [ ! -f "$src_dir/.ready" ]; then
+    rm -rf "$src_dir"
+  fi
+  if [ -d "$src_dir" ]; then
+    rm -rf "$tmp_dir"
+  else
+    mv -T "$tmp_dir" "$src_dir" 2>/dev/null || rm -rf "$tmp_dir"
+    [ -f "$src_dir/.ready" ] || {
+      echo "run-original: could not populate $src_dir" >&2
+      exit 1
+    }
+  fi
+  trap - EXIT
+fi
 
 # rust-anything copies every --fresh path into the working directory of each
 # server start. When this script runs from such a copy, use the seeded fixture
@@ -79,5 +132,5 @@ unset GONUTS_LOCAL_PASSWORD_HASH GONUTS_AUTH_DISABLED GONUTS_ALLOW_UNAUTH_LAN \
 mkdir -p "$bin_dir"
 # -buildvcs=false keeps the build working on checkouts whose git ownership does
 # not match the current user (the recording harness never needs the stamp).
-(cd "$root/panel" && "$go_bin" build -buildvcs=false -o "$server_bin" ./cmd/gonuts-panel)
+(cd "$src_dir/panel" && "$go_bin" build -buildvcs=false -o "$server_bin" ./cmd/gonuts-panel)
 exec "$server_bin"
