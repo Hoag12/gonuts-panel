@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="GoNuts">
+<meta name="theme-color" content="#0b1118">
+<meta name="gonuts-csrf" content="{{CSRF}}">
+<title>GoNuts dashboard</title>
+<link rel="icon" href="/assets/icon-192.png">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" sizes="180x180" href="/assets/icon-180.png">
+<link rel="apple-touch-icon" sizes="192x192" href="/assets/icon-192.png">
+<style>{{CSS}}</style>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/dashboard" title="Back to the dashboard">
+    <img src="/assets/logo.png" alt="" height="28">
+    <h1><span>dashboard</span></h1>
+  </a>
+  <div class="top-right">
+    <div class="seg" id="viewToggle" role="group" aria-label="View mode">
+      <button type="button" data-view="split">Split</button>
+      <button type="button" data-view="hive">Hive</button>
+    </div>
+    <button class="btn" id="maskNames" type="button" aria-pressed="false" title="Hide account names">Hide names</button>
+    <button class="btn gold" id="linkClient">Link client</button>
+    <form method="post" action="/auth/logout">
+      <input type="hidden" name="csrf" value="{{CSRF}}">
+      <button class="btn ghost">Sign out</button>
+    </form>
+    <span id="who" class="who"></span>
+  </div>
+</header>
+<main>
+  <section id="empty" class="empty panel" hidden>
+    <h2>No clients linked yet</h2>
+    <p>Choose <strong>Link client</strong>, then enter the code in GoNuts → Dashboard → Link with code.</p>
+  </section>
+  <section id="hiveOverview" class="hive-overview panel" hidden>
+    <div class="hive-head">
+      <div class="hive-title">
+        <span class="label">Hive</span>
+        <strong id="hiveName">—</strong>
+      </div>
+      <div class="hive-tools">
+        <label class="control-select">
+          <span class="label">Control</span>
+          <select id="scope" aria-label="Control scope"></select>
+        </label>
+      </div>
+    </div>
+    <div class="hive-tiles">
+      <div class="tile"><span class="label">Auction slots</span><b id="hiveSlots">—</b></div>
+      <div class="tile"><span class="label">Bank</span><b id="hiveBank">—</b></div>
+      <div class="tile"><span class="label">Trades (session)</span><b id="hiveTrades">—</b></div>
+      <div class="tile"><span class="label">Online</span><b id="hiveOnline">—</b></div>
+    </div>
+    <div class="hive-controls">
+      <button class="btn" id="hivePause">Pause</button>
+      <button class="btn" id="hiveResume">Resume</button>
+      <button class="btn" id="hiveRefresh">Refresh</button>
+      <button class="btn gold" id="hiveSyncPricing">Sync pricing</button>
+      <span class="muted" id="hiveScopeNote"></span>
+      <div class="sync-results" id="hiveSyncResults" hidden></div>
+    </div>
+  </section>
+  <section id="cards" class="cards" aria-live="polite"></section>
+  <section id="swarmPanel" class="swarm-panel panel" hidden>
+    <div class="swarm-tabs">
+      <div class="swarm-pills" role="group" aria-label="Swarm scope">
+        <button type="button" id="swarmTabRank" aria-pressed="true">Swarm ranking</button>
+        <button type="button" id="swarmTabHive" aria-pressed="false">your hive only</button>
+      </div>
+      <span class="swarm-badge">estimated · self-reported</span>
+    </div>
+    <div class="swarm-meta">
+      <span id="swarmValid" class="muted">valid —</span>
+      <button type="button" class="swarm-help" id="swarmHelp">How rankings work</button>
+    </div>
+    <div class="swarm-hero" id="swarmHero">
+      <div class="swarm-rank"><span id="swarmRank" class="num">—</span><span id="swarmOf" class="of"> of — active hives</span></div>
+      <div class="swarm-sub muted" id="swarmSub">Rank by booked profit, last 24 hours</div>
+    </div>
+    <div id="swarmTiles" class="swarm-tiles"></div>
+    <p class="swarm-foot muted" id="swarmFoot">Whole Swarm and your hive · hives linked to this panel only</p>
+  </section>
+</main>
+<div id="modal" class="modal" hidden>
+  <div class="modal-card panel">
+    <h2>Link a client</h2>
+    <p>Enter this one-use code in the intended bot within five minutes.</p>
+    <div class="code" id="code">…</div>
+    <p class="muted" id="codeExpiry"></p>
+    <div class="modal-actions">
+      <button class="btn" id="copyCode">Copy code</button>
+      <button class="btn ghost" id="closeModal">Close</button>
+    </div>
+  </div>
+</div>
+<div id="rankModal" class="modal" hidden>
+  <div class="modal-card panel">
+    <h2>How rankings work</h2>
+    <p>A hive is one Discord account with at least one linked bot that is online right now. Several bots on the same Minecraft account are counted once, and an offline bot drops its hive out of the ranking.</p>
+    <p>The main rank orders active hives by booked profit over the last 24 hours. Equal figures share a rank.</p>
+    <p>The overall score is the equal-weighted mean of your percentile in six metrics: sales records, profit, margin and sales revenue over the last hour and last 24 hours. A metric only one hive reports scores 100 for that hive, and a missing metric is left out, never scored as zero.</p>
+    <p>Only hives linked to this panel are ranked, and every figure is self-reported by the bot.</p>
+    <div class="modal-actions">
+      <button class="btn" id="closeRankModal">Close</button>
+    </div>
+  </div>
+</div>
+<div id="toast" class="toast" hidden></div>
+<button class="refresh-fab" id="refreshFab" type="button" aria-label="Refresh dashboard">&#8635;</button>
+<script type="application/json" id="initial-state">{{STATE}}</script>
+<script src="/assets/dashboard.js?v={{JSV}}"></script>
+</body>
+</html>

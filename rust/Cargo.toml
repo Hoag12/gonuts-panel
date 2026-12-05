@@ -16,4 +16,10 @@ publish = false
 opt-level = 3
 
 [profile.test]
-opt-level = 2
+opt-level = 1
+debug = 0
+
+# windows-sys carries hundreds of Win32 modules through the dependency graph.
+# Optimising it dominates local test build time and buys no test speed.
+[profile.test.package.windows-sys]
+opt-level = 0

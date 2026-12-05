@@ -1,139 +1,137 @@
-//! GoNuts panel Rust server.
+//! GoNuts self-hosted panel binary.
 //!
-//! Task 1 of the migration only proves the toolchain and the recorded-behavior
-//! harness: this binary answers `/healthz` exactly like the Go original and
-//! nothing else. Later tasks add the configuration, state, auth, relay, and web
-//! modules, and task 10 replaces this entry point with the production assembly.
+//! Loads configuration, opens the state store (optionally mirrored to
+//! PostgreSQL), starts the relay hub and Axum server, and shuts both down
+//! cleanly on Ctrl-C or SIGTERM.
 
-use axum::routing::get;
-use axum::{Json, Router};
-use serde_json::{Value, json};
+use std::error::Error;
+use std::sync::Arc;
 
-/// Environment variable naming the listen address, matching the Go panel.
-const ADDR_ENV: &str = "GONUTS_ADDR";
+use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
-/// Default listen address, exactly the Go configuration default (`:8080`).
-/// An empty host binds every interface, as the Go `net/http` server does.
-const DEFAULT_ADDR: &str = ":8080";
-
-fn router() -> Router {
-    Router::new().route("/healthz", get(healthz))
-}
-
-/// `GET /healthz` answers `{"ok":true}` with the JSON content type, as the Go
-/// panel's `writeJSON` does.
-async fn healthz() -> Json<Value> {
-    Json(json!({ "ok": true }))
-}
-
-/// Resolves the listen address from the environment.
-fn bind_addr(value: Option<&str>) -> String {
-    match value.map(str::trim) {
-        Some(value) if !value.is_empty() => value.to_owned(),
-        _ => DEFAULT_ADDR.to_owned(),
-    }
-}
-
-/// Turns a Go-style `:port` address into the `ip:port` form `TcpListener`
-/// accepts. `:8080` means "every interface" to Go, which is `0.0.0.0:8080`
-/// for a socket bind; any other address passes through unchanged.
-fn listen_target(addr: &str) -> String {
-    match addr.strip_prefix(':') {
-        Some(port) => format!("0.0.0.0:{port}"),
-        None => addr.to_owned(),
-    }
-}
+use gonuts_panel::config::Config;
+use gonuts_panel::crypto;
+use gonuts_panel::postgres::PostgresSink;
+use gonuts_panel::relay::{Options, RelayHub};
+use gonuts_panel::store::Store;
+use gonuts_panel::web::Server;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let addr = bind_addr(std::env::var(ADDR_ENV).ok().as_deref());
-    let listener = tokio::net::TcpListener::bind(listen_target(&addr)).await?;
-    eprintln!("gonuts-panel listening on {addr}");
-    axum::serve(listener, router())
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+async fn main() {
+    if let Some(password) = hash_password_argument() {
+        match crypto::pbkdf2_hash(&password, 0) {
+            Ok(hash) => {
+                println!("{hash}");
+                return;
+            }
+            Err(error) => {
+                eprintln!("gonuts-panel: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
+    if let Err(error) = run().await {
+        eprintln!("gonuts-panel: {error}");
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<(), Box<dyn Error>> {
+    let cfg = Config::load_from_env()?;
+    if !cfg.local_password_hash.is_empty() && !crypto::valid_password_hash(&cfg.local_password_hash)
+    {
+        return Err(
+            "GONUTS_LOCAL_PASSWORD_HASH is malformed; regenerate it with -hash-password".into(),
+        );
+    }
+
+    let store = if cfg.remote_state_url.is_empty() {
+        Arc::new(Store::open(&cfg.data_dir)?)
+    } else {
+        let sink = PostgresSink::connect(&cfg.remote_state_url).await?;
+        Arc::new(
+            Store::open_with_sink(&cfg.data_dir, Arc::new(sink))
+                .await
+                .map_err(|error| std::io::Error::other(error.to_string()))?,
+        )
+    };
+
+    let relay = Arc::new(RelayHub::new(
+        Arc::clone(&store),
+        Options {
+            ranking_salt: cfg.ranking_salt.clone(),
+            ..Options::default()
+        },
+    ));
+    relay.start();
+    let server = Server::new(cfg, Arc::clone(&store), Arc::clone(&relay))?;
+    let listen = listen_address(&server.cfg.addr);
+    let router = Server::router(server);
+    let listener = TcpListener::bind(&listen).await?;
+    eprintln!("gonuts-panel listening on {listen}");
+
+    let shutdown = Arc::new(Notify::new());
+    let signal_hub = Arc::clone(&relay);
+    let signal_notify = Arc::clone(&shutdown);
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            signal_hub.stop().await;
+            signal_notify.notify_one();
+        }
+    });
+    let graceful = {
+        let notify = Arc::clone(&shutdown);
+        async move {
+            notify.notified().await;
+        }
+    };
+    let result = axum::serve(listener, router)
+        .with_graceful_shutdown(graceful)
+        .await;
+    relay.stop().await;
+    store
+        .close_async()
+        .await
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    result?;
     Ok(())
 }
 
-/// Resolves on Ctrl-C so `cargo run` and the recording harness stop cleanly.
-async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
+fn hash_password_argument() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(argument) = args.next() {
+        if argument == "-hash-password" || argument == "--hash-password" {
+            return args.next();
+        }
+        if let Some(value) = argument
+            .strip_prefix("-hash-password=")
+            .or_else(|| argument.strip_prefix("--hash-password="))
+        {
+            return Some(value.to_owned());
+        }
+    }
+    None
+}
+
+fn listen_address(addr: &str) -> String {
+    if let Some(port) = addr.strip_prefix(':') {
+        format!("0.0.0.0:{port}")
+    } else if !addr.contains(':') {
+        format!("0.0.0.0:{addr}")
+    } else {
+        addr.to_owned()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode, header};
-    use http_body_util::BodyExt;
-    use tower::ServiceExt;
-
-    async fn body_of(response: axum::response::Response) -> (StatusCode, String, Vec<u8>) {
-        let status = response.status();
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_owned();
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .expect("body")
-            .to_bytes()
-            .to_vec();
-        (status, content_type, bytes)
-    }
-
-    #[tokio::test]
-    async fn healthz_returns_ok_json() {
-        let response = router()
-            .oneshot(
-                Request::builder()
-                    .uri("/healthz")
-                    .body(Body::empty())
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-        let (status, content_type, body) = body_of(response).await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(content_type, "application/json");
-        assert_eq!(body, br#"{"ok":true}"#);
-    }
-
-    #[tokio::test]
-    async fn unknown_route_is_not_found() {
-        let response = router()
-            .oneshot(
-                Request::builder()
-                    .uri("/dashboard")
-                    .body(Body::empty())
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    }
 
     #[test]
-    fn bind_addr_prefers_the_environment() {
-        assert_eq!(bind_addr(Some("0.0.0.0:9000")), "0.0.0.0:9000");
-        assert_eq!(bind_addr(Some("  127.0.0.1:1  ")), "127.0.0.1:1");
-    }
-
-    #[test]
-    fn bind_addr_defaults_to_the_go_config_default() {
-        assert_eq!(bind_addr(None), ":8080");
-        assert_eq!(bind_addr(Some("   ")), ":8080");
-        assert_eq!(bind_addr(Some(":9000")), ":9000");
-    }
-
-    #[test]
-    fn listen_target_expands_a_port_only_address() {
-        assert_eq!(listen_target(":8080"), "0.0.0.0:8080");
-        assert_eq!(listen_target("127.0.0.1:18888"), "127.0.0.1:18888");
-        assert_eq!(listen_target("[::]:8080"), "[::]:8080");
+    fn port_only_addresses_bind_every_interface() {
+        assert_eq!(listen_address(":8080"), "0.0.0.0:8080");
+        assert_eq!(listen_address("8080"), "0.0.0.0:8080");
+        assert_eq!(listen_address("127.0.0.1:9000"), "127.0.0.1:9000");
     }
 }

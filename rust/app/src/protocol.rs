@@ -296,14 +296,14 @@ fn clamp(value: i64, low: i64, high: i64) -> i64 {
     value.clamp(low, high)
 }
 
-fn truncate(value: &str, max: usize) -> String {
+pub(crate) fn truncate(value: &str, max: usize) -> String {
     if value.chars().count() <= max {
         return value.to_owned();
     }
     value.chars().take(max).collect()
 }
 
-fn sensitive(value: &str) -> bool {
+pub(crate) fn sensitive(value: &str) -> bool {
     if value.is_empty() {
         return false;
     }

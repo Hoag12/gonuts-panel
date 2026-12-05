@@ -11,3 +11,9 @@ rust/app-cases/inputs/*.jsonl text eol=lf
 rust/app-cases/rust-anything.json text eol=lf
 rust/app-cases/fixtures/**/state.json text eol=lf
 rust/app-cases/fixtures/**/swarm.key -text
+
+# Embedded panel assets are served byte-for-byte and are recorded as LF.
+rust/app/web/** -text
+rust/**/*.rs text eol=lf
+rust/**/*.toml text eol=lf
+rust/Dockerfile text eol=lf
