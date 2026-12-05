@@ -1,8 +1,10 @@
 //! Error type shared by the configuration, crypto, and store modules.
 //!
 //! The Go panel returns plain `error` values whose text is printed at startup
-//! and never parsed. Keeping one small enum here means the later modules do not
-//! grow their own error traits before they have a reason to.
+//! and never parsed, plus four package sentinels (`store.ErrNotFound`,
+//! `ErrUsed`, `ErrExpired`, `ErrAttempts`) that callers compare with
+//! `errors.Is`. The sentinels become unit variants here so request handlers can
+//! match them directly; the remaining variants carry a message.
 
 use std::fmt;
 
@@ -17,6 +19,14 @@ pub enum Error {
     Io(std::io::Error),
     /// A persistent state file could not be loaded or saved.
     Store(String),
+    /// The requested store entity does not exist (`store.ErrNotFound`).
+    NotFound,
+    /// A pairing code was already redeemed (`store.ErrUsed`).
+    Used,
+    /// A pairing code is past its expiry (`store.ErrExpired`).
+    Expired,
+    /// A pairing code exceeded its redemption attempts (`store.ErrAttempts`).
+    Attempts,
 }
 
 impl Error {
@@ -43,6 +53,10 @@ impl fmt::Display for Error {
                 f.write_str(message)
             }
             Error::Io(error) => error.fmt(f),
+            Error::NotFound => f.write_str("store: pairing code not found"),
+            Error::Used => f.write_str("store: pairing code already used"),
+            Error::Expired => f.write_str("store: pairing code expired"),
+            Error::Attempts => f.write_str("store: too many pairing attempts"),
         }
     }
 }
@@ -51,7 +65,13 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(error) => Some(error),
-            Error::Config(_) | Error::Crypto(_) | Error::Store(_) => None,
+            Error::Config(_)
+            | Error::Crypto(_)
+            | Error::Store(_)
+            | Error::NotFound
+            | Error::Used
+            | Error::Expired
+            | Error::Attempts => None,
         }
     }
 }
