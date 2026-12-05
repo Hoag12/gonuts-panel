@@ -49,6 +49,7 @@ impl PostgresSink {
     /// negotiated, so an unreachable or TLS-requiring server is reported at
     /// startup exactly like Go's failed `Ping`, rather than at the first save.
     pub async fn connect(dsn: &str) -> Result<PostgresSink, Error> {
+        crate::crypto::install_tls_provider();
         let sink = PostgresSink {
             dsn: dsn.to_owned(),
             client: tokio::sync::Mutex::new(None),

@@ -688,3 +688,28 @@ fn secrets_are_hashed_at_rest_and_survive_reload() {
     ));
     reopened.close().expect("close reopened");
 }
+
+#[test]
+fn oauth_states_are_persisted_peeked_and_consumed_once() {
+    let dir = TempDir::new();
+    let store = Store::open(dir.path()).expect("open");
+    store.put_oauth_state("state-live", "verifier-live", now_ms() + 60_000);
+    store.put_oauth_state("state-expired", "verifier-expired", now_ms() - 1);
+
+    let live = store.peek_oauth_state("state-live").expect("peek");
+    assert_eq!(live.verifier, "verifier-live");
+    assert!(store.state_view().oauth_states.is_empty());
+    let saved = read_state(dir.path());
+    assert!(saved.contains("state-live"));
+    assert!(saved.contains("verifier-live"));
+
+    assert_eq!(
+        store.take_oauth_state("state-live", now()).as_deref(),
+        Some("verifier-live")
+    );
+    assert!(store.take_oauth_state("state-live", now()).is_none());
+    assert!(store.take_oauth_state("state-expired", now()).is_none());
+    assert!(store.peek_oauth_state("state-expired").is_none());
+    assert!(!read_state(dir.path()).contains("state-expired"));
+    store.close().expect("close");
+}

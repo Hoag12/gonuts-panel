@@ -5,9 +5,12 @@
 //! configuration contract and the crypto/identifier primitives ported from
 //! `panel/internal/config` and `panel/internal/auth`.
 
+pub mod auth;
 pub mod config;
 pub mod crypto;
 pub mod error;
+pub mod limiter;
 pub mod model;
 pub mod postgres;
+pub mod protocol;
 pub mod store;

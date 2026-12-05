@@ -48,6 +48,19 @@ pub const PAIRING_CODE_LENGTH: usize = 8;
 /// is unbiased (`store.codeAlphabet`).
 pub const PAIRING_CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+/// Installs the process-wide Rustls provider used by OAuth and PostgreSQL.
+///
+/// The panel selects ring to reuse the GNU build toolchain already required;
+/// rustls's newer default advertises post-quantum algorithms. This is the one
+/// global initialization both TLS clients share.
+#[allow(deprecated)]
+pub fn install_tls_provider() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 /// Fills `buffer` from the operating system CSPRNG.
 fn fill_random(buffer: &mut [u8]) -> Result<(), Error> {
     getrandom::fill(buffer).map_err(|error| Error::crypto(format!("read random: {error}")))

@@ -11,6 +11,8 @@ base64 = "0.22"
 getrandom = "0.3"
 hmac = "0.12"
 pbkdf2 = "0.12"
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -18,6 +20,7 @@ subtle = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-postgres = "0.7"
 tokio-postgres-rustls = { version = "0.14", features = ["native-certs", "ring"] }
+url = "2"
 
 [dev-dependencies]
 http-body-util = "0.1"

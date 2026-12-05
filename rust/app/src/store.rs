@@ -43,7 +43,7 @@ use crate::crypto::{
     format_pairing_code, hash_token, normalize_pairing_code, random_pairing_code, random_token,
 };
 use crate::error::Error;
-use crate::model::{Code, Command, Installation, Session, State, Telemetry, User};
+use crate::model::{Code, Command, Installation, OAuthState, Session, State, Telemetry, User};
 
 /// Name of the single state file in the data directory.
 pub const STATE_FILE_NAME: &str = "state.json";
@@ -490,6 +490,37 @@ impl Store {
             return Ok(());
         }
         persist_locked(&mut inner)
+    }
+
+    /// Records an in-flight OAuth sign-in (Go `PutOAuthState`). Save failures
+    /// are ignored, matching Go: any later save includes the entry.
+    pub fn put_oauth_state(&self, state: &str, verifier: &str, expires_at: i64) {
+        let mut inner = self.lock();
+        inner.state.oauth_states.insert(
+            state.to_owned(),
+            OAuthState {
+                verifier: verifier.to_owned(),
+                expires_at,
+            },
+        );
+        let _ = persist_locked(&mut inner);
+    }
+
+    /// Reads an OAuth entry without consuming it (Go `PeekOAuthState`).
+    pub fn peek_oauth_state(&self, state: &str) -> Option<OAuthState> {
+        self.lock().state.oauth_states.get(state).cloned()
+    }
+
+    /// Consumes an OAuth entry and returns its verifier only when fresh (Go
+    /// `TakeOAuthState`). Expired entries are removed and produce `None`.
+    pub fn take_oauth_state(&self, state: &str, now: SystemTime) -> Option<String> {
+        let mut inner = self.lock();
+        let entry = inner.state.oauth_states.remove(state)?;
+        let _ = persist_locked(&mut inner);
+        if entry.expires_at <= unix_millis(now) {
+            return None;
+        }
+        Some(entry.verifier)
     }
 
     /// Replaces any live pairing code for the user and returns the new code
