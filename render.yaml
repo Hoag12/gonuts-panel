@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     region: singapore
-    rootDir: panel
+    rootDir: rust
     dockerfilePath: ./Dockerfile
     healthCheckPath: /healthz
     autoDeploy: false
@@ -27,7 +27,3 @@ services:
         value: "1"
       - key: GONUTS_PANEL_CACHE_BYTES
         value: "4194304"
-      - key: GOMEMLIMIT
-        value: 128MiB
-      - key: GOGC
-        value: "50"

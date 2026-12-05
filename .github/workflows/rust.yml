@@ -21,3 +21,4 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
       - run: cargo build --release --bin gonuts-panel
+      - run: docker build -t gonuts-panel-rust .

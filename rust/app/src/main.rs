@@ -75,10 +75,9 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let signal_hub = Arc::clone(&relay);
     let signal_notify = Arc::clone(&shutdown);
     tokio::spawn(async move {
-        if tokio::signal::ctrl_c().await.is_ok() {
-            signal_hub.stop().await;
-            signal_notify.notify_one();
-        }
+        wait_for_shutdown_signal().await;
+        signal_hub.stop().await;
+        signal_notify.notify_one();
     });
     let graceful = {
         let notify = Arc::clone(&shutdown);
@@ -96,6 +95,21 @@ async fn run() -> Result<(), Box<dyn Error>> {
         .map_err(|error| std::io::Error::other(error.to_string()))?;
     result?;
     Ok(())
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut terminate) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = terminate.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
 }
 
 fn hash_password_argument() -> Option<String> {
