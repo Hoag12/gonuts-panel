@@ -90,8 +90,8 @@ const VIEW_STATE: &str = r#"{
       "installationId": 1,
       "discordId": "u1",
       "command": "pause",
-      "createdAt": 1,
-      "expiresAt": 2,
+      "createdAt": 4102444800000,
+      "expiresAt": 4102444830000,
       "state": "delivered"
     }
   },

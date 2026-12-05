@@ -1,12 +1,13 @@
 //! Atomic persistence of the panel's single JSON state file.
 //!
-//! A port of `panel/internal/store`'s file and identity layer: one `state.json`
+//! A port of `panel/internal/store`'s file and domain layer: one `state.json`
 //! in the data directory, loaded once under a mutex and replaced atomically on
 //! every save. The schema models live in [`crate::model`]; this module owns the
-//! user, session, pairing-code, and installation operations (Go's `UpsertUser`,
-//! `CreateSession`, `CreateCode`, `RedeemCode`, and the installation accessors).
-//! Presence, telemetry, and command transitions belong to a later task slice
-//! and are deliberately absent here.
+//! user, session, pairing-code, installation, presence, telemetry, and command
+//! operations (Go's `UpsertUser`, `CreateSession`, `CreateCode`, `RedeemCode`,
+//! `SetOnline`, `ClearOnline`, `SetTelemetry`, `AddCommand`,
+//! `TransitionCommand`, `LastCommand`, and the startup pruning those records
+//! need).
 //!
 //! Files that exist but do not decode are refused and left untouched. Missing
 //! maps, `null` map entries, mismatched installation keys, and a stale
@@ -30,7 +31,7 @@ use crate::crypto::{
     format_pairing_code, hash_token, normalize_pairing_code, random_pairing_code, random_token,
 };
 use crate::error::Error;
-use crate::model::{Code, Installation, Session, State, User};
+use crate::model::{Code, Command, Installation, Session, State, Telemetry, User};
 
 /// Name of the single state file in the data directory.
 pub const STATE_FILE_NAME: &str = "state.json";
@@ -44,6 +45,16 @@ const CODE_TTL_MS: i64 = 5 * 60 * 1000;
 /// Redemption attempts allowed before a pairing code is destroyed (Go
 /// `maxCodeAttempts`).
 const MAX_CODE_ATTEMPTS: i64 = 5;
+
+/// Command-audit retention (Go `commandTTL`).
+const COMMAND_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
+/// Commands kept in the audit ring (Go `maxCommands`).
+const MAX_COMMANDS: usize = 1000;
+
+/// Expiry applied to a command stored without one (Go `AddCommand`'s
+/// `CreatedAt + 30_000`).
+const COMMAND_DEFAULT_TTL_MS: i64 = 30_000;
 
 /// Prefix of the one-shot installation credential (Go `credentialPrefix`).
 const CREDENTIAL_PREFIX: &str = "gni1_";
@@ -87,13 +98,14 @@ impl Store {
             .map_err(|error| Error::store(format!("store: create data directory: {error}")))?;
 
         let path = dir.join(STATE_FILE_NAME);
-        let (state, fresh) = match fs::read(&path) {
+        let (state, fresh, dirty) = match fs::read(&path) {
             Ok(bytes) => {
                 let mut state = decode_state(&bytes)?;
-                ensure(&mut state);
-                (state, false)
+                let repaired = ensure(&mut state);
+                let pruned = prune(&mut state, SystemTime::now());
+                (state, false, repaired || pruned)
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (new_state(), true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (new_state(), true, false),
             Err(error) => {
                 return Err(Error::store(format!("store: read state.json: {error}")));
             }
@@ -104,7 +116,7 @@ impl Store {
                 dir: dir.to_path_buf(),
                 path,
                 state,
-                dirty: false,
+                dirty,
                 closed: false,
             }),
         };
@@ -431,6 +443,146 @@ impl Store {
         persist_locked(&mut inner)
     }
 
+    /// Records connection presence and persists immediately (Go `SetOnline`).
+    ///
+    /// `last_seen` only moves forward, so a delayed presence update cannot make
+    /// an installation look older than a frame already recorded. Unknown
+    /// installations report [`Error::NotFound`].
+    pub fn set_online(&self, id: i64, online: bool, now: SystemTime) -> Result<(), Error> {
+        let mut inner = self.lock();
+        let Some(installation) = inner.state.installations.get_mut(&id.to_string()) else {
+            return Err(Error::NotFound);
+        };
+        installation.online = online;
+        let now_ms = unix_millis(now);
+        if now_ms > installation.last_seen {
+            installation.last_seen = now_ms;
+        }
+        persist_locked(&mut inner)
+    }
+
+    /// Clears every persisted presence flag (Go `ClearOnline`).
+    ///
+    /// The relay calls this when it starts: after a crash no socket is live, so
+    /// stored `online` values are stale until clients reconnect. Nothing is
+    /// written when no installation was flagged online.
+    pub fn clear_online(&self) -> Result<(), Error> {
+        let mut inner = self.lock();
+        let mut changed = false;
+        for installation in inner.state.installations.values_mut() {
+            if installation.online {
+                installation.online = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(());
+        }
+        persist_locked(&mut inner)
+    }
+
+    /// Keeps the latest telemetry frame for an installation (Go `SetTelemetry`).
+    ///
+    /// The frame is deep-copied (Go `CloneTelemetry`), so the caller keeps
+    /// ownership of its value; `None` clears the stored frame. The change only
+    /// marks the store dirty: [`Store::save_now`] or [`Store::close`] writes it,
+    /// which keeps a burst of frames to one disk write.
+    pub fn set_telemetry(
+        &self,
+        id: i64,
+        telemetry: Option<&Telemetry>,
+        now: SystemTime,
+    ) -> Result<(), Error> {
+        let mut inner = self.lock();
+        let Some(installation) = inner.state.installations.get_mut(&id.to_string()) else {
+            return Err(Error::NotFound);
+        };
+        installation.telemetry = telemetry.cloned();
+        let now_ms = unix_millis(now);
+        if now_ms > installation.last_seen {
+            installation.last_seen = now_ms;
+        }
+        inner.dirty = true;
+        Ok(())
+    }
+
+    /// Records a command sent to an installation (Go `AddCommand`).
+    ///
+    /// A zero `created_at` becomes `now`; a zero `expires_at` becomes
+    /// `created_at` plus 30 seconds. The audit is pruned for age and ring size
+    /// before the state is persisted, exactly like Go.
+    pub fn add_command(&self, command: Command, now: SystemTime) -> Result<(), Error> {
+        if command.id.is_empty() {
+            return Err(Error::store("store: command id is required"));
+        }
+        let mut command = command;
+        let now_ms = unix_millis(now);
+        if command.created_at == 0 {
+            command.created_at = now_ms;
+        }
+        if command.expires_at == 0 {
+            command.expires_at = command.created_at + COMMAND_DEFAULT_TTL_MS;
+        }
+        let mut inner = self.lock();
+        inner.state.commands.insert(command.id.clone(), command);
+        prune_commands(&mut inner.state, now);
+        persist_locked(&mut inner)
+    }
+
+    /// Moves a command owned by `installation_id` from one of the `from` states
+    /// to `to` (Go `TransitionCommand`).
+    ///
+    /// Unknown commands, commands owned by another installation, and illegal
+    /// transitions are ignored. A non-empty `reason` replaces the stored one.
+    /// It reports whether the transition was recorded and persisted; when the
+    /// save fails the in-memory state keeps the new state and the store stays
+    /// dirty, exactly like Go.
+    pub fn transition_command(
+        &self,
+        id: &str,
+        installation_id: i64,
+        from: &[&str],
+        to: &str,
+        reason: &str,
+    ) -> bool {
+        if id.is_empty() || from.is_empty() {
+            return false;
+        }
+        let mut inner = self.lock();
+        let Some(command) = inner.state.commands.get_mut(id) else {
+            return false;
+        };
+        if command.installation_id != installation_id || !from.contains(&command.state.as_str()) {
+            return false;
+        }
+        command.state = to.to_owned();
+        if !reason.is_empty() {
+            command.reason = reason.to_owned();
+        }
+        persist_locked(&mut inner).is_ok()
+    }
+
+    /// Returns a copy of the newest command for an installation (Go
+    /// `LastCommand`).
+    ///
+    /// "Newest" is the greatest `created_at`, with the lexicographically
+    /// greater id breaking a tie, so equal timestamps stay deterministic.
+    /// `None` means the installation has no command history.
+    pub fn last_command(&self, installation_id: i64) -> Option<Command> {
+        let inner = self.lock();
+        inner
+            .state
+            .commands
+            .values()
+            .filter(|command| command.installation_id == installation_id)
+            .max_by(|left, right| {
+                left.created_at
+                    .cmp(&right.created_at)
+                    .then_with(|| left.id.cmp(&right.id))
+            })
+            .cloned()
+    }
+
     /// Writes the current state to disk now.
     ///
     /// The write is atomic (temp file, sync, rename). If it fails, the previous
@@ -546,32 +698,106 @@ fn decode_state(bytes: &[u8]) -> Result<State, Error> {
         .map_err(|error| Error::store(format!("state.json is corrupt: {error}")))
 }
 
-/// Repairs a decoded state like Go's `State.ensure`.
+/// Repairs a decoded state like Go's `State.ensure` and reports whether
+/// anything changed.
 ///
 /// Missing maps and `null` entries were already normalised by the model's
 /// deserializer. Here the installation map is rebuilt under canonical decimal
 /// keys, entries without a positive id are dropped, and `nextInstallationId`
 /// is raised above the largest id (or to 1) so the next pairing cannot reuse
-/// an identifier.
-fn ensure(state: &mut State) {
+/// an identifier. A repair marks the store dirty, so the corrected state is
+/// written by the next save or [`Store::close`].
+fn ensure(state: &mut State) -> bool {
+    let mut changed = false;
     let installations = std::mem::take(&mut state.installations);
+    let original_len = installations.len();
     let mut repaired = BTreeMap::new();
     let mut max_id = 0;
-    for (_, installation) in installations {
+    for (key, installation) in installations {
         if installation.id <= 0 {
             continue;
         }
         max_id = max_id.max(installation.id);
-        repaired.insert(installation.id.to_string(), installation);
+        let canonical = installation.id.to_string();
+        if key != canonical {
+            changed = true;
+        }
+        repaired.insert(canonical, installation);
+    }
+    if repaired.len() != original_len {
+        changed = true;
     }
     state.installations = repaired;
 
     if state.next_installation_id <= max_id {
         state.next_installation_id = max_id + 1;
+        changed = true;
     }
     if state.next_installation_id <= 0 {
         state.next_installation_id = 1;
+        changed = true;
     }
+    changed
+}
+
+/// Drops expired sessions, pairing codes, OAuth sign-ins, and stale commands
+/// (Go `State.prune`). It reports whether anything was removed.
+fn prune(state: &mut State, now: SystemTime) -> bool {
+    let now_ms = unix_millis(now);
+    let mut changed = false;
+
+    let sessions_before = state.sessions.len();
+    state
+        .sessions
+        .retain(|_, session| session.expires_at > now_ms);
+    changed |= state.sessions.len() != sessions_before;
+
+    let codes_before = state.codes.len();
+    state.codes.retain(|_, code| code.expires_at > now_ms);
+    changed |= state.codes.len() != codes_before;
+
+    let oauth_before = state.oauth_states.len();
+    state
+        .oauth_states
+        .retain(|_, entry| entry.expires_at > now_ms);
+    changed |= state.oauth_states.len() != oauth_before;
+
+    if prune_commands(state, now) {
+        changed = true;
+    }
+    changed
+}
+
+/// Enforces the age and ring-size limits on the command audit (Go
+/// `pruneCommands`). It reports whether anything was removed.
+///
+/// Commands created before the seven-day cutoff are dropped, then the oldest
+/// entries beyond [`MAX_COMMANDS`] are removed. Ring order is `createdAt`
+/// ascending with the map key ascending as the tie-break, so an equal-time
+/// burst drops the lexicographically smallest ids first.
+fn prune_commands(state: &mut State, now: SystemTime) -> bool {
+    let mut changed = false;
+    let cutoff = unix_millis(now).saturating_sub(COMMAND_TTL_MS);
+
+    let before = state.commands.len();
+    state
+        .commands
+        .retain(|_, command| command.created_at >= cutoff);
+    changed |= state.commands.len() != before;
+
+    if state.commands.len() > MAX_COMMANDS {
+        let mut entries: Vec<(String, i64)> = state
+            .commands
+            .iter()
+            .map(|(id, command)| (id.clone(), command.created_at))
+            .collect();
+        entries.sort_by(|left, right| left.1.cmp(&right.1).then_with(|| left.0.cmp(&right.0)));
+        let excess = state.commands.len() - MAX_COMMANDS;
+        for (id, _) in entries.into_iter().take(excess) {
+            changed |= state.commands.remove(&id).is_some();
+        }
+    }
+    changed
 }
 
 /// Encodes state exactly as the Go panel writes it: two-space indentation and

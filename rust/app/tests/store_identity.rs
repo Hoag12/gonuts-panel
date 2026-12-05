@@ -8,6 +8,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,13 +21,23 @@ const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 const CODE_TTL_MS: i64 = 5 * 60 * 1000;
 const CREDENTIAL_PREFIX: &str = "gni1_";
 
-/// Fixed wall clock for every deterministic TTL assertion.
+/// One wall-clock snapshot per test process. The store now prunes expired
+/// records on open against the real clock, so tests that reopen a store must
+/// use timestamps relative to the present rather than a fixed past instant.
+fn base() -> SystemTime {
+    static BASE: OnceLock<SystemTime> = OnceLock::new();
+    *BASE.get_or_init(SystemTime::now)
+}
+
 fn now() -> SystemTime {
-    UNIX_EPOCH + Duration::from_millis(1_700_000_000_000)
+    base()
 }
 
 fn now_ms() -> i64 {
-    1_700_000_000_000
+    match base().duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX),
+        Err(_) => 0,
+    }
 }
 
 /// A uniquely named directory that removes itself when the test ends.
@@ -487,14 +498,16 @@ fn rename_and_delete_enforce_ownership() {
 #[test]
 fn delete_installation_removes_its_command_history() {
     let dir = TempDir::new();
+    let created = now_ms();
     write_state(
         dir.path(),
-        r#"{
-  "users": {},
-  "sessions": {},
-  "codes": {},
-  "installations": {
-    "1": {
+        &format!(
+            r#"{{
+  "users": {{}},
+  "sessions": {{}},
+  "codes": {{}},
+  "installations": {{
+    "1": {{
       "id": 1,
       "discordId": "u1",
       "name": "Bot",
@@ -505,8 +518,8 @@ fn delete_installation_removes_its_command_history() {
       "createdAt": 1,
       "lastSeen": 1,
       "online": false
-    },
-    "2": {
+    }},
+    "2": {{
       "id": 2,
       "discordId": "u2",
       "name": "Other",
@@ -517,31 +530,33 @@ fn delete_installation_removes_its_command_history() {
       "createdAt": 2,
       "lastSeen": 2,
       "online": false
-    }
-  },
-  "commands": {
-    "cmd_1": {
+    }}
+  }},
+  "commands": {{
+    "cmd_1": {{
       "id": "cmd_1",
       "installationId": 1,
       "discordId": "u1",
       "command": "pause",
-      "createdAt": 1,
-      "expiresAt": 2,
+      "createdAt": {created},
+      "expiresAt": {expires},
       "state": "delivered"
-    },
-    "cmd_2": {
+    }},
+    "cmd_2": {{
       "id": "cmd_2",
       "installationId": 2,
       "discordId": "u2",
       "command": "pause",
-      "createdAt": 1,
-      "expiresAt": 2,
+      "createdAt": {created},
+      "expiresAt": {expires},
       "state": "delivered"
-    }
-  },
+    }}
+  }},
   "nextInstallationId": 3
-}
+}}
 "#,
+            expires = created + 30_000
+        ),
     );
     let store = Store::open(dir.path()).expect("open");
 
