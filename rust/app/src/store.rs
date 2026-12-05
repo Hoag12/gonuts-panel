@@ -18,14 +18,26 @@
 //! Tokens, pairing codes, and installation credentials are stored only as
 //! SHA-256 hashes; the raw credential is returned once from
 //! [`Store::redeem_code`] and never persisted.
+//!
+//! A [`Sink`] is optional durable storage outside the ephemeral data
+//! directory (the PostgreSQL mirror in [`crate::postgres`]).
+//! [`Store::open_with_sink`] prefers the snapshot held by the sink, seeds the
+//! sink from the local file when the sink is empty, and mirrors every later
+//! save through one background worker that keeps only the newest pending body.
+//! [`Store::close_async`] flushes the last snapshot and drains that worker.
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::future::Future;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 
 use crate::crypto::{
     format_pairing_code, hash_token, normalize_pairing_code, random_pairing_code, random_token,
@@ -63,6 +75,27 @@ const CREDENTIAL_PREFIX: &str = "gni1_";
 /// `defaultInstallName`).
 const DEFAULT_INSTALL_NAME: &str = "GoNuts client";
 
+/// A boxed future returned by [`Sink`] methods.
+///
+/// The trait keeps object safety (the store holds an `Arc<dyn Sink>`) and does
+/// not leak a concrete sink type into the store.
+pub type SinkFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
+
+/// Durable storage outside the panel's ephemeral data directory (Go `Sink`).
+///
+/// The whole state is one opaque JSON body: exactly the bytes the store writes
+/// to `state.json`, including the trailing newline.
+pub trait Sink: Send + Sync {
+    /// Returns the last snapshot, or `None` before the first save.
+    fn load_state(&self) -> SinkFuture<'_, Option<Vec<u8>>>;
+
+    /// Replaces the snapshot.
+    fn save_state(&self, body: Vec<u8>) -> SinkFuture<'_, ()>;
+
+    /// Releases the underlying resource.
+    fn close(&self) -> SinkFuture<'_, ()>;
+}
+
 /// The panel's persistent state, serialised behind one mutex.
 ///
 /// All methods take `&self`, so a [`std::sync::Arc<Store>`] can be shared by
@@ -80,6 +113,117 @@ struct Inner {
     state: State,
     dirty: bool,
     closed: bool,
+    /// Background mirror to the optional sink; `None` in PostgreSQL-absent
+    /// mode, where the store behaves exactly as before.
+    mirror: Option<Arc<Mirror>>,
+}
+
+/// One coalescing mailbox for the mirror worker.
+///
+/// The slot holds at most one pending body: a newer save replaces an older
+/// pending one, so a burst of telemetry writes cannot queue up. `closed` is
+/// set by [`Store::close_async`] (or a premature [`Store::close`]); the worker
+/// saves whatever is pending and then exits.
+struct Mirror {
+    slot: Mutex<MirrorSlot>,
+    notify: Notify,
+    handle: Mutex<Option<JoinHandle<()>>>,
+    sink: Mutex<Option<Arc<dyn Sink>>>,
+}
+
+#[derive(Default)]
+struct MirrorSlot {
+    pending: Option<Vec<u8>>,
+    closed: bool,
+}
+
+impl Mirror {
+    /// Hands `body` to the worker, replacing any body still pending.
+    fn enqueue(&self, body: Vec<u8>) {
+        let mut slot = lock_unpoisoned(&self.slot);
+        if slot.closed {
+            return;
+        }
+        slot.pending = Some(body);
+        drop(slot);
+        self.notify.notify_one();
+    }
+
+    /// Stops accepting bodies and wakes the worker to drain and exit.
+    fn begin_shutdown(&self) {
+        lock_unpoisoned(&self.slot).closed = true;
+        self.notify.notify_one();
+    }
+
+    /// Takes the newest pending body and reports whether the mailbox closed.
+    fn take_pending(&self) -> (Option<Vec<u8>>, bool) {
+        let mut slot = lock_unpoisoned(&self.slot);
+        (slot.pending.take(), slot.closed)
+    }
+
+    /// Returns a handle to the sink for the final close, once.
+    fn take_sink(&self) -> Option<Arc<dyn Sink>> {
+        lock_unpoisoned(&self.sink).take()
+    }
+}
+
+/// Locks a mirror mutex, recovering from poisoning.
+///
+/// The mailbox only ever holds a body or a flag, so a poisoned lock still
+/// describes the best available state; refusing all later saves would lose
+/// more than continuing.
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+/// Starts the single background writer that coalesces saves to `sink`.
+///
+/// Requires a tokio runtime: the worker awaits sink saves between store
+/// writes. The caller owns the returned mailbox and must shut it down with
+/// [`stop_mirror`] on error paths.
+fn spawn_mirror(sink: Arc<dyn Sink>) -> Result<Arc<Mirror>, Error> {
+    let handle = tokio::runtime::Handle::try_current()
+        .map_err(|_| Error::store("store: opening with a state sink requires a tokio runtime"))?;
+    let mirror = Arc::new(Mirror {
+        slot: Mutex::new(MirrorSlot::default()),
+        notify: Notify::new(),
+        handle: Mutex::new(None),
+        sink: Mutex::new(Some(Arc::clone(&sink))),
+    });
+    let worker = Arc::clone(&mirror);
+    let join = handle.spawn(async move {
+        loop {
+            worker.notify.notified().await;
+            loop {
+                let (pending, closed) = worker.take_pending();
+                match pending {
+                    Some(body) => {
+                        // Go logs the fixed line and keeps the local snapshot;
+                        // the worker stays alive for the next body.
+                        if sink.save_state(body).await.is_err() {
+                            eprintln!("remote state save failed; local snapshot retained");
+                        }
+                    }
+                    None if closed => return,
+                    None => break,
+                }
+            }
+        }
+    });
+    *lock_unpoisoned(&mirror.handle) = Some(join);
+    Ok(mirror)
+}
+
+/// Signals the mirror worker to drain and waits for it to finish.
+async fn stop_mirror(mirror: &Mirror) {
+    mirror.begin_shutdown();
+    let handle = lock_unpoisoned(&mirror.handle).take();
+    if let Some(handle) = handle {
+        let _ = handle.await;
+    }
 }
 
 impl Store {
@@ -91,11 +235,7 @@ impl Store {
     /// (Go's `store.Open`).
     pub fn open(data_dir: impl AsRef<Path>) -> Result<Store, Error> {
         let dir = data_dir.as_ref();
-        if dir.as_os_str().is_empty() || dir.to_string_lossy().trim().is_empty() {
-            return Err(Error::store("store: data directory is required"));
-        }
-        create_private_dir(dir)
-            .map_err(|error| Error::store(format!("store: create data directory: {error}")))?;
+        prepare_dir(dir)?;
 
         let path = dir.join(STATE_FILE_NAME);
         let (state, fresh, dirty) = match fs::read(&path) {
@@ -118,12 +258,134 @@ impl Store {
                 state,
                 dirty,
                 closed: false,
+                mirror: None,
             }),
         };
         if fresh {
             store.save_now()?;
         }
         Ok(store)
+    }
+
+    /// Opens the state directory, prefers the snapshot held by `sink`, and
+    /// mirrors every later save to it (Go `OpenWithSink`).
+    ///
+    /// Precedence, corruption, and seeding match Go exactly:
+    ///
+    /// - A sink snapshot wins over the local file. A sink that reports an error
+    ///   aborts the open; a corrupt snapshot (anything but a JSON object) is
+    ///   refused instead of overwritten. The snapshot is then written to
+    ///   `state.json`, pruned, and mirrored back.
+    /// - With an empty sink, the local file is loaded (repairs and pruning
+    ///   included), saved, and mirrored to the sink as a best-effort seed.
+    /// - A fresh directory starts from an empty state, saves it, and mirrors it
+    ///   through the background worker.
+    ///
+    /// Requires a tokio runtime for the sink and mirror worker. The store lock
+    /// is never held across an await.
+    pub async fn open_with_sink(
+        data_dir: impl AsRef<Path>,
+        sink: Arc<dyn Sink>,
+    ) -> Result<Store, Error> {
+        let dir = data_dir.as_ref();
+        if let Err(error) = prepare_dir(dir) {
+            let _ = sink.close().await;
+            return Err(error);
+        }
+        let path = dir.join(STATE_FILE_NAME);
+
+        let remote = match sink.load_state().await {
+            Ok(remote) => remote,
+            Err(error) => {
+                let _ = sink.close().await;
+                return Err(Error::store(format!("restore remote state: {error}")));
+            }
+        };
+
+        if let Some(body) = remote {
+            let mut state = match decode_remote_state(&body) {
+                Ok(state) => state,
+                Err(error) => {
+                    let _ = sink.close().await;
+                    return Err(error);
+                }
+            };
+            let repaired = ensure(&mut state);
+            let pruned = prune(&mut state, SystemTime::now());
+            let mirror = match spawn_mirror(Arc::clone(&sink)) {
+                Ok(mirror) => mirror,
+                Err(error) => {
+                    let _ = sink.close().await;
+                    return Err(error);
+                }
+            };
+            let mut inner = Inner {
+                dir: dir.to_path_buf(),
+                path,
+                state,
+                dirty: repaired || pruned,
+                closed: false,
+                mirror: Some(Arc::clone(&mirror)),
+            };
+            if let Err(error) = save_locked(&mut inner) {
+                stop_mirror(&mirror).await;
+                let _ = sink.close().await;
+                return Err(error);
+            }
+            return Ok(Store {
+                inner: Mutex::new(inner),
+            });
+        }
+
+        // No remote snapshot: load the local file, then seed the sink from it.
+        let mirror = match spawn_mirror(Arc::clone(&sink)) {
+            Ok(mirror) => mirror,
+            Err(error) => {
+                let _ = sink.close().await;
+                return Err(error);
+            }
+        };
+        let (state, fresh, dirty) = match fs::read(&path) {
+            Ok(bytes) => match decode_state(&bytes) {
+                Ok(mut state) => {
+                    let repaired = ensure(&mut state);
+                    let pruned = prune(&mut state, SystemTime::now());
+                    (state, false, repaired || pruned)
+                }
+                Err(error) => {
+                    stop_mirror(&mirror).await;
+                    let _ = sink.close().await;
+                    return Err(error);
+                }
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (new_state(), true, false),
+            Err(error) => {
+                stop_mirror(&mirror).await;
+                let _ = sink.close().await;
+                return Err(Error::store(format!("store: read state.json: {error}")));
+            }
+        };
+        let mut inner = Inner {
+            dir: dir.to_path_buf(),
+            path,
+            state,
+            dirty,
+            closed: false,
+            mirror: Some(Arc::clone(&mirror)),
+        };
+        if let Err(error) = save_locked(&mut inner) {
+            stop_mirror(&mirror).await;
+            let _ = sink.close().await;
+            return Err(error);
+        }
+        if !fresh && let Ok(body) = encode_state(&inner.state) {
+            // Go also seeds the sink synchronously here; a failed seed is
+            // ignored because the local file remains authoritative.
+            let _ = sink.save_state(body.into_bytes()).await;
+        }
+        Ok(Store {
+            inner: Mutex::new(inner),
+        })
     }
 
     /// Returns a deep copy of the whole state, without OAuth sign-ins.
@@ -598,16 +860,55 @@ impl Store {
     /// Safe to call more than once: the first call saves only when the state is
     /// dirty, and later calls do nothing. A failed save leaves the store dirty,
     /// so an explicit [`Store::save_now`] can retry after `close`.
+    ///
+    /// A store opened with a sink must be closed with [`Store::close_async`],
+    /// which also drains the mirror. This synchronous call still flushes the
+    /// local file and stops the worker from accepting new bodies, but it
+    /// returns an error because it cannot await the final sink save.
     pub fn close(&self) -> Result<(), Error> {
+        let (result, mirror) = self.close_local();
+        let Some(mirror) = mirror else {
+            return result;
+        };
+        mirror.begin_shutdown();
+        result.and(Err(Error::store(
+            "store: close_async is required to drain the configured state sink",
+        )))
+    }
+
+    /// Flushes pending changes, drains the state mirror, and closes the sink.
+    ///
+    /// This is the close Go's `Store.Close` performs: the last snapshot is
+    /// handed to the worker, the worker is awaited (so the newest pending body
+    /// reaches the sink), and only then is the sink closed. Safe to call more
+    /// than once and safe after a synchronous [`Store::close`].
+    pub async fn close_async(&self) -> Result<(), Error> {
+        let (result, mirror) = self.close_local();
+        let Some(mirror) = mirror else {
+            return result;
+        };
+        stop_mirror(&mirror).await;
+        if let Some(sink) = mirror.take_sink() {
+            let _ = sink.close().await;
+        }
+        result
+    }
+
+    /// Marks the store closed and flushes a dirty state, returning the mirror
+    /// it owns (if any) so the caller can decide how to drain it.
+    fn close_local(&self) -> (Result<(), Error>, Option<Arc<Mirror>>) {
         let mut inner = self.lock();
+        let mirror = inner.mirror.clone();
         if inner.closed {
-            return Ok(());
+            return (Ok(()), mirror);
         }
         inner.closed = true;
-        if inner.dirty {
-            return persist_locked(&mut inner);
-        }
-        Ok(())
+        let result = if inner.dirty {
+            persist_locked(&mut inner)
+        } else {
+            Ok(())
+        };
+        (result, mirror)
     }
 
     /// Locks the interior. A poisoned mutex is recovered from: every mutation
@@ -681,6 +982,28 @@ fn unix_millis(time: SystemTime) -> i64 {
             -millis
         }
     }
+}
+
+/// Validates and creates the data directory (Go's guard plus `MkdirAll`).
+fn prepare_dir(dir: &Path) -> Result<(), Error> {
+    if dir.as_os_str().is_empty() || dir.to_string_lossy().trim().is_empty() {
+        return Err(Error::store("store: data directory is required"));
+    }
+    create_private_dir(dir)
+        .map_err(|error| Error::store(format!("store: create data directory: {error}")))
+}
+
+/// Decodes a remote snapshot, refusing anything that is not a JSON object
+/// (Go's `OpenWithSink` validation).
+fn decode_remote_state(bytes: &[u8]) -> Result<State, Error> {
+    let trimmed = bytes.trim_ascii();
+    if trimmed.is_empty() || trimmed[0] != b'{' {
+        return Err(Error::store(
+            "remote state is corrupt: expected JSON object",
+        ));
+    }
+    serde_json::from_slice(bytes)
+        .map_err(|error| Error::store(format!("remote state is corrupt: {error}")))
 }
 
 /// Decodes a state file, refusing anything that is not a JSON object.
@@ -838,6 +1161,11 @@ fn save_locked(inner: &mut Inner) -> Result<(), Error> {
     sync_directory(&inner.dir);
 
     inner.dirty = false;
+    // Mirror only after the local file is durable, like Go's saveLocked: a
+    // failed local write never advances the remote snapshot.
+    if let Some(mirror) = inner.mirror.as_ref() {
+        mirror.enqueue(body.into_bytes());
+    }
     Ok(())
 }
 
@@ -982,5 +1310,22 @@ mod tests {
         assert_eq!(state.next_installation_id, 1);
         assert!(state.users.is_empty());
         assert!(state.oauth_states.is_empty());
+    }
+
+    #[test]
+    fn mirror_keeps_only_the_newest_pending_snapshot() {
+        let mirror = Mirror {
+            slot: Mutex::new(MirrorSlot::default()),
+            notify: Notify::new(),
+            handle: Mutex::new(None),
+            sink: Mutex::new(None),
+        };
+        mirror.enqueue(b"first".to_vec());
+        mirror.enqueue(b"second".to_vec());
+        assert_eq!(mirror.take_pending(), (Some(b"second".to_vec()), false));
+
+        mirror.begin_shutdown();
+        mirror.enqueue(b"after-close".to_vec());
+        assert_eq!(mirror.take_pending(), (None, true));
     }
 }
