@@ -21,4 +21,24 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
       - run: cargo build --release --bin gonuts-panel
+      - name: Smoke test release binary
+        run: |
+          set -euo pipefail
+          data="$(mktemp -d)"
+          GONUTS_ADDR=127.0.0.1:18999 \
+          GONUTS_PUBLIC_BASE_URL=http://127.0.0.1:18999 \
+          GONUTS_DATA_DIR="$data" \
+          GONUTS_DEV_LOGIN=1 \
+          GONUTS_COOKIE_SECURE=0 \
+          target/release/gonuts-panel &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 50); do
+            if curl -fsS http://127.0.0.1:18999/healthz >/dev/null; then break; fi
+            sleep 0.1
+          done
+          curl -fsS http://127.0.0.1:18999/healthz | grep -q '"ok":true'
+          curl -fsS -c "$data/cookies" 'http://127.0.0.1:18999/auth/dev?user=ci' >/dev/null
+          curl -fsS -b "$data/cookies" http://127.0.0.1:18999/dashboard/api/state | grep -q 'dev-ci'
+          curl -fsS -b "$data/cookies" http://127.0.0.1:18999/dashboard | grep -q 'initial-state'
       - run: docker build -t gonuts-panel-rust .
