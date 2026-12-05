@@ -9,13 +9,68 @@
 //! belong to the store built on top of them.
 
 use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
 
-use serde::{Deserialize, Serialize};
+use serde::de::{self, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// Omission rule for Go's `json:",omitempty"` on a plain `int64`: only the
 /// zero value is omitted, unlike a pointer, where `0` is still emitted.
 fn is_zero(value: &i64) -> bool {
     *value == 0
+}
+
+/// Decodes one state map, treating a `null` entry as absent (`null` map
+/// itself as empty).
+///
+/// Go decodes `null` map entries as nil pointers and `State.ensure` prunes
+/// them; `null` maps become nil and are filled with empty maps. Rejecting a
+/// whole file for that would be stricter than the original panel.
+fn deserialize_map<'de, D, V>(deserializer: D) -> Result<BTreeMap<String, V>, D::Error>
+where
+    D: Deserializer<'de>,
+    V: Deserialize<'de>,
+{
+    struct MapVisitor<V>(PhantomData<V>);
+
+    impl<'de, V: Deserialize<'de>> Visitor<'de> for MapVisitor<V> {
+        type Value = BTreeMap<String, V>;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a JSON object or null")
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(BTreeMap::new())
+        }
+
+        fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+            Ok(BTreeMap::new())
+        }
+
+        fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+        where
+            D: Deserializer<'de>,
+        {
+            deserializer.deserialize_map(self)
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut entries = BTreeMap::new();
+            while let Some((key, value)) = map.next_entry::<String, Option<V>>()? {
+                if let Some(value) = value {
+                    entries.insert(key, value);
+                }
+            }
+            Ok(entries)
+        }
+    }
+
+    deserializer.deserialize_any(MapVisitor(PhantomData))
 }
 
 /// One Discord user known to the panel (`store.User`).
@@ -175,14 +230,36 @@ pub struct OAuthState {
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct State {
+    #[serde(deserialize_with = "deserialize_map")]
     pub users: BTreeMap<String, User>,
+    #[serde(deserialize_with = "deserialize_map")]
     pub sessions: BTreeMap<String, Session>,
+    #[serde(deserialize_with = "deserialize_map")]
     pub codes: BTreeMap<String, Code>,
+    #[serde(deserialize_with = "deserialize_map")]
     pub installations: BTreeMap<String, Installation>,
+    #[serde(deserialize_with = "deserialize_map")]
     pub commands: BTreeMap<String, Command>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "deserialize_map"
+    )]
     pub oauth_states: BTreeMap<String, OAuthState>,
     pub next_installation_id: i64,
+}
+
+impl State {
+    /// Deep copy of the whole state without the in-flight OAuth entries.
+    ///
+    /// This mirrors Go's `Store.State()`: OAuth sign-in state is intentionally
+    /// absent from the diagnostic/tests view, even though it is persisted in
+    /// the file. The copy owns every map, string, capability list, and nested
+    /// telemetry pointer, so a caller can never mutate the store's internals.
+    pub fn view(&self) -> State {
+        let mut view = self.clone();
+        view.oauth_states.clear();
+        view
+    }
 }
 
 #[cfg(test)]

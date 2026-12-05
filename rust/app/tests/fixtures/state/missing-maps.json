@@ -1,0 +1,42 @@
+{
+  "users": null,
+  "sessions": {
+    "keep": {
+      "discordId": "u1",
+      "csrf": "csrf",
+      "createdAt": 1,
+      "expiresAt": 4102444800000
+    },
+    "drop": null
+  },
+  "codes": null,
+  "installations": {
+    "9": {
+      "id": 3,
+      "discordId": "u1",
+      "name": "Repaired Client",
+      "build": "1.0.0",
+      "hive": "",
+      "capabilities": [],
+      "credentialHash": "hash",
+      "createdAt": 1,
+      "lastSeen": 2,
+      "online": false
+    },
+    "zero": {
+      "id": 0,
+      "discordId": "u1",
+      "name": "No Id",
+      "build": "",
+      "hive": "",
+      "capabilities": [],
+      "credentialHash": "hash",
+      "createdAt": 1,
+      "lastSeen": 2,
+      "online": false
+    },
+    "null": null
+  },
+  "commands": null,
+  "nextInstallationId": 0
+}

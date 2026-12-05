@@ -1,4 +1,4 @@
-//! Error type shared by the configuration and crypto modules.
+//! Error type shared by the configuration, crypto, and store modules.
 //!
 //! The Go panel returns plain `error` values whose text is printed at startup
 //! and never parsed. Keeping one small enum here means the later modules do not
@@ -15,6 +15,8 @@ pub enum Error {
     Crypto(String),
     /// A state-directory operation failed.
     Io(std::io::Error),
+    /// A persistent state file could not be loaded or saved.
+    Store(String),
 }
 
 impl Error {
@@ -27,12 +29,19 @@ impl Error {
     pub fn crypto(message: impl Into<String>) -> Self {
         Error::Crypto(message.into())
     }
+
+    /// Builds a state-store error from a message.
+    pub fn store(message: impl Into<String>) -> Self {
+        Error::Store(message.into())
+    }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::Config(message) | Error::Crypto(message) => f.write_str(message),
+            Error::Config(message) | Error::Crypto(message) | Error::Store(message) => {
+                f.write_str(message)
+            }
             Error::Io(error) => error.fmt(f),
         }
     }
@@ -42,7 +51,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io(error) => Some(error),
-            Error::Config(_) | Error::Crypto(_) => None,
+            Error::Config(_) | Error::Crypto(_) | Error::Store(_) => None,
         }
     }
 }
