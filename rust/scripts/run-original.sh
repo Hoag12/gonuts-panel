@@ -133,15 +133,17 @@ main() {
   port="${PORT:-${GONUTS_PORT:-18888}}"
 
   bin_dir="$root/rust/target/original"
-  server_bin="$bin_dir/gonuts-panel"
+  # Cache by the panel tree, not the branch head: Rust-only commits must not
+  # force a cold Go build inside rust-anything's 60-second startup window.
+  panel_rev="$(git_panel rev-parse HEAD:panel)"
+  server_bin="$bin_dir/gonuts-panel-$panel_rev"
   if is_windows; then server_bin="$server_bin.exe"; fi
 
   # Build the original from an export of the committed `panel/` tree. The EOL
   # overrides keep `git archive` from applying this machine's `core.autocrlf`;
   # the archived blobs are LF, which is what a Linux checkout serves.
-  commit="$(git_panel rev-parse HEAD)"
   export_root="$root/.tools"
-  src_dir="$export_root/original-panel-src-$commit"
+  src_dir="$export_root/original-panel-src-$panel_rev"
   if [ ! -f "$src_dir/.ready" ]; then
     mkdir -p "$export_root"
     tmp_dir="$(mktemp -d "$export_root/original-panel-tmp-XXXXXX")"
@@ -175,6 +177,20 @@ main() {
       }
     fi
     trap - EXIT
+  fi
+
+  mkdir -p "$bin_dir"
+  if [ ! -f "$server_bin" ]; then
+    # -buildvcs=false keeps the build working on checkouts whose git ownership
+    # does not match the current user (the recording harness never needs the
+    # stamp).
+    (
+      cd "$src_dir/panel"
+      "$go_bin" build -buildvcs=false -o "$server_bin" ./cmd/gonuts-panel
+    )
+  fi
+  if [ "${1:-}" = "--build-only" ]; then
+    exit 0
   fi
 
   # rust-anything copies every --fresh path into the working directory of each
@@ -218,11 +234,6 @@ main() {
     GONUTS_EXTRA_ORIGINS GONUTS_HIDE_LOCAL_LOGIN GONUTS_PANEL_CACHE_BYTES \
     GONUTS_TRUST_PROXY GONUTS_REMOTE_STATE_URL GONUTS_DISCORD_CLIENT_ID \
     GONUTS_DISCORD_CLIENT_SECRET GONUTS_DISCORD_API_BASE GONUTS_OAUTH_AUTHORIZE_URL
-
-  mkdir -p "$bin_dir"
-  # -buildvcs=false keeps the build working on checkouts whose git ownership does
-  # not match the current user (the recording harness never needs the stamp).
-  (cd "$src_dir/panel" && "$go_bin" build -buildvcs=false -o "$server_bin" ./cmd/gonuts-panel)
 
   # The server runs as a child instead of exec: the EXIT trap above removes the
   # throwaway .local-panel-data-* directory, which exec would skip. supervise

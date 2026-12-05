@@ -74,6 +74,10 @@ check_recorded_body 062-pair-code-create \
 check_recorded_body 091-community-history \
   '{"asOf":[..],"capped":false,"generatedAt":[..],"kind":"completed_sales","next":null,"regionScope":"net-donut","rows":[],"schema":1,"windowStart":[..]}'
 
+# rust-anything waits only 60 seconds for the server. Build the Go reference
+# before replay so a fresh panel revision cannot spend that window compiling.
+bash "$root/scripts/run-original.sh" --build-only
+
 # The recorded behavior is a gate of its own: a wave cannot pass unless the
 # original still answers all saved cases. Replay starts the original through
 # rust/scripts/run-original.sh and must report 69/69 with exit status 0.

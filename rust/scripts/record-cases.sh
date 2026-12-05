@@ -186,6 +186,9 @@ main() {
   config="rust/app-cases/rust-anything.json"
   port="$(config_port "$config")" || exit 1
 
+  # Build the Go reference before rust-anything's startup deadline starts.
+  bash rust/scripts/run-original.sh --build-only
+
   # `062-pair-code-create` and `091-community-history` contain now-derived unix
   # milliseconds. The built-in `timestamps` normalizer only matches date strings,
   # so normalize the integer values themselves. The pattern covers the 2025-01-09
