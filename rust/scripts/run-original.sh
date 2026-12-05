@@ -50,6 +50,27 @@ is_windows() {
   command -v cygpath >/dev/null 2>&1
 }
 
+# `$!` is an MSYS pid; taskkill wants the native Windows pid. /proc/<pid>/winpid
+# provides the mapping, with `ps -W` as a fallback for unusual mounts.
+winpid_of() {
+  local pid="$1" winpid
+  winpid="$(cat "/proc/$pid/winpid" 2>/dev/null || true)"
+  if [ -z "$winpid" ]; then
+    winpid="$(ps -W 2>/dev/null | awk -v pid="$pid" '$1 == pid { print $4; exit }')"
+  fi
+  printf '%s\n' "$winpid"
+}
+
+force_kill() {
+  local pid="$1" winpid
+  winpid="$(winpid_of "$pid")"
+  if [ -n "$winpid" ]; then
+    taskkill //F //PID "$winpid" >/dev/null 2>&1
+  else
+    kill -KILL "$pid" 2>/dev/null
+  fi
+}
+
 # Runs the server as a supervised child and returns one stable status:
 #   - no stop was requested: the child's own exit status, unchanged, so a
 #     server crash stays visible to the caller;
@@ -65,15 +86,27 @@ is_windows() {
 # the server itself exits 0. Bash keeps the last status of an asynchronous
 # child, so a retry after the child has already exited returns that same status.
 supervise() {
-  local server_pid stop_requested="" forced_kill="" interrupted="" rc=0
+  local server_pid stop_requested="" forced_kill="" interrupted="" rc=0 force_pid=""
   "$@" &
   server_pid=$!
   forward_signal() {
     if kill "-$1" "$server_pid" 2>/dev/null; then
+      # MSYS can signal MSYS children. A native Windows child may accept the
+      # signal successfully yet never exit, so escalate once after a short
+      # grace period instead of hanging shutdown forever.
+      if is_windows; then
+        (
+          sleep 1
+          if kill -0 "$server_pid" 2>/dev/null; then
+            force_kill "$server_pid" || true
+          fi
+        ) &
+        force_pid=$!
+      fi
       return 0
     fi
     if is_windows; then
-      if taskkill //F //PID "$server_pid" >/dev/null 2>&1; then
+      if force_kill "$server_pid"; then
         forced_kill=1
         return 0
       fi
@@ -101,11 +134,17 @@ supervise() {
     break
   done
   trap - TERM INT HUP
+  if [ -n "$force_pid" ]; then
+    kill "$force_pid" 2>/dev/null || true
+    wait "$force_pid" 2>/dev/null || true
+  fi
   if [ -z "$stop_requested" ]; then
     return "$rc"
   fi
+  # 137 is the Windows taskkill escalation; a stop was requested, so every
+  # native process that could not handle TERM is still an intentional stop.
   case "$rc" in
-    0 | 129 | 130 | 143) return 0 ;;
+    0 | 129 | 130 | 137 | 143) return 0 ;;
   esac
   if [ -n "$forced_kill" ]; then
     return 0
